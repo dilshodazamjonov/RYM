@@ -1,0 +1,179 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "cam_clip03",
+  "clip_id": "clip03_dining_room_guests",
+  "video_path": "data/clips/clip03_dining_room_guests.mp4",
+  "split": "dev",
+  "resolution": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps_hint": 24.0,
+  "sample_fps": 2.0,
+  "tables": [
+    {
+      "table_id": "T01",
+      "zone": "counter_left",
+      "seat_count": 2,
+      "table_outline": [
+        [
+          0.01,
+          0.57
+        ],
+        [
+          0.21,
+          0.6
+        ],
+        [
+          0.21,
+          0.68
+        ],
+        [
+          0.01,
+          0.64
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T01_S1",
+          "polygon": [
+            [
+              0.01,
+              0.56
+            ],
+            [
+              0.22,
+              0.56
+            ],
+            [
+              0.22,
+              0.92
+            ],
+            [
+              0.01,
+              0.92
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T02",
+      "zone": "counter_mid",
+      "seat_count": 2,
+      "table_outline": [
+        [
+          0.22,
+          0.6
+        ],
+        [
+          0.42,
+          0.64
+        ],
+        [
+          0.42,
+          0.72
+        ],
+        [
+          0.22,
+          0.68
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T02_S1",
+          "polygon": [
+            [
+              0.19,
+              0.44
+            ],
+            [
+              0.4,
+              0.44
+            ],
+            [
+              0.4,
+              0.96
+            ],
+            [
+              0.19,
+              0.96
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T03",
+      "zone": "counter_front",
+      "seat_count": 2,
+      "table_outline": [
+        [
+          0.42,
+          0.64
+        ],
+        [
+          0.62,
+          0.67
+        ],
+        [
+          0.59,
+          0.76
+        ],
+        [
+          0.4,
+          0.72
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T03_S1",
+          "polygon": [
+            [
+              0.37,
+              0.65
+            ],
+            [
+              0.55,
+              0.65
+            ],
+            [
+              0.55,
+              0.98
+            ],
+            [
+              0.37,
+              0.98
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    }
+  ],
+  "thresholds": {
+    "occupied_enter_ms": 5000,
+    "absence_grace_ms": 15000,
+    "reoccupy_dirty_confirm_ms": 10000,
+    "dirty_confirm_ms": 3000,
+    "clear_confirm_ms": 5000,
+    "cleaning_alert_delay_ms": 60000,
+    "vote_window_size": 5,
+    "items_enter_votes": 4,
+    "items_exit_votes": 1,
+    "seated_enter_votes": 4,
+    "seated_exit_votes": 1,
+    "min_confidence_enter_unknown": 0.35,
+    "min_confidence_exit_unknown": 0.45,
+    "max_occlusion_enter_unknown": 0.55,
+    "max_occlusion_exit_unknown": 0.4,
+    "unknown_enter_ms": 2000,
+    "unknown_exit_ms": 2000,
+    "max_frame_gap_ms": 3000
+  }
+}

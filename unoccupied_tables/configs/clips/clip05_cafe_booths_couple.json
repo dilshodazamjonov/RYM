@@ -1,0 +1,152 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "cam_clip05",
+  "clip_id": "clip05_cafe_booths_couple",
+  "video_path": "data/clips/clip05_cafe_booths_couple.mp4",
+  "split": "dev",
+  "resolution": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps_hint": 29.97,
+  "sample_fps": 2.0,
+  "tables": [
+    {
+      "table_id": "T01",
+      "zone": "window_front",
+      "seat_count": 2,
+      "table_outline": [
+        [
+          0.58,
+          0.76
+        ],
+        [
+          0.99,
+          0.76
+        ],
+        [
+          0.99,
+          0.89
+        ],
+        [
+          0.58,
+          0.86
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T01_S1",
+          "polygon": [
+            [
+              0.48,
+              0.68
+            ],
+            [
+              0.85,
+              0.68
+            ],
+            [
+              0.85,
+              0.98
+            ],
+            [
+              0.48,
+              0.98
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T02",
+      "zone": "window_booth",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.25,
+          0.66
+        ],
+        [
+          0.73,
+          0.66
+        ],
+        [
+          0.73,
+          0.77
+        ],
+        [
+          0.25,
+          0.74
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T02_L",
+          "polygon": [
+            [
+              0.17,
+              0.36
+            ],
+            [
+              0.35,
+              0.36
+            ],
+            [
+              0.35,
+              0.72
+            ],
+            [
+              0.17,
+              0.72
+            ]
+          ]
+        },
+        {
+          "seat_id": "T02_R",
+          "polygon": [
+            [
+              0.54,
+              0.33
+            ],
+            [
+              0.74,
+              0.33
+            ],
+            [
+              0.74,
+              0.74
+            ],
+            [
+              0.54,
+              0.74
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    }
+  ],
+  "thresholds": {
+    "occupied_enter_ms": 5000,
+    "absence_grace_ms": 15000,
+    "reoccupy_dirty_confirm_ms": 10000,
+    "dirty_confirm_ms": 3000,
+    "clear_confirm_ms": 5000,
+    "cleaning_alert_delay_ms": 60000,
+    "vote_window_size": 5,
+    "items_enter_votes": 4,
+    "items_exit_votes": 1,
+    "seated_enter_votes": 4,
+    "seated_exit_votes": 1,
+    "min_confidence_enter_unknown": 0.35,
+    "min_confidence_exit_unknown": 0.45,
+    "max_occlusion_enter_unknown": 0.55,
+    "max_occlusion_exit_unknown": 0.4,
+    "unknown_enter_ms": 2000,
+    "unknown_exit_ms": 2000,
+    "max_frame_gap_ms": 3000
+  }
+}

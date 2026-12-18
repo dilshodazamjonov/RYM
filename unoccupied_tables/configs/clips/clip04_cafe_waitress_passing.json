@@ -1,0 +1,152 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "cam_clip04",
+  "clip_id": "clip04_cafe_waitress_passing",
+  "video_path": "data/clips/clip04_cafe_waitress_passing.mp4",
+  "split": "eval",
+  "resolution": {
+    "width": 3840,
+    "height": 2160
+  },
+  "fps_hint": 24.0,
+  "sample_fps": 2.0,
+  "tables": [
+    {
+      "table_id": "T01",
+      "zone": "foreground",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.33,
+          0.76
+        ],
+        [
+          0.79,
+          0.77
+        ],
+        [
+          0.78,
+          0.85
+        ],
+        [
+          0.34,
+          0.85
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T01_N",
+          "polygon": [
+            [
+              0.34,
+              0.65
+            ],
+            [
+              0.55,
+              0.65
+            ],
+            [
+              0.55,
+              0.78
+            ],
+            [
+              0.34,
+              0.78
+            ]
+          ]
+        },
+        {
+          "seat_id": "T01_R",
+          "polygon": [
+            [
+              0.58,
+              0.65
+            ],
+            [
+              0.8,
+              0.65
+            ],
+            [
+              0.8,
+              0.95
+            ],
+            [
+              0.58,
+              0.95
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T02",
+      "zone": "rear_center",
+      "seat_count": 2,
+      "table_outline": [
+        [
+          0.52,
+          0.69
+        ],
+        [
+          0.6,
+          0.69
+        ],
+        [
+          0.6,
+          0.76
+        ],
+        [
+          0.52,
+          0.76
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T02_S1",
+          "polygon": [
+            [
+              0.52,
+              0.6
+            ],
+            [
+              0.6,
+              0.6
+            ],
+            [
+              0.6,
+              0.75
+            ],
+            [
+              0.52,
+              0.75
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    }
+  ],
+  "thresholds": {
+    "occupied_enter_ms": 5000,
+    "absence_grace_ms": 15000,
+    "reoccupy_dirty_confirm_ms": 10000,
+    "dirty_confirm_ms": 3000,
+    "clear_confirm_ms": 5000,
+    "cleaning_alert_delay_ms": 60000,
+    "vote_window_size": 5,
+    "items_enter_votes": 4,
+    "items_exit_votes": 1,
+    "seated_enter_votes": 4,
+    "seated_exit_votes": 1,
+    "min_confidence_enter_unknown": 0.35,
+    "min_confidence_exit_unknown": 0.45,
+    "max_occlusion_enter_unknown": 0.55,
+    "max_occlusion_exit_unknown": 0.4,
+    "unknown_enter_ms": 2000,
+    "unknown_exit_ms": 2000,
+    "max_frame_gap_ms": 3000
+  }
+}

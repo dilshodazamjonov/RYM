@@ -1,0 +1,269 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "cam_clip06",
+  "clip_id": "clip06_empty_patio_tables",
+  "video_path": "data/clips/clip06_empty_patio_tables.mp4",
+  "split": "dev",
+  "resolution": {
+    "width": 1920,
+    "height": 1080
+  },
+  "fps_hint": 30.0,
+  "sample_fps": 2.0,
+  "tables": [
+    {
+      "table_id": "T01",
+      "zone": "patio_left_front",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.02,
+          0.78
+        ],
+        [
+          0.16,
+          0.67
+        ],
+        [
+          0.34,
+          0.67
+        ],
+        [
+          0.25,
+          0.8
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T01_S",
+          "polygon": [
+            [
+              0.02,
+              0.72
+            ],
+            [
+              0.38,
+              0.72
+            ],
+            [
+              0.38,
+              0.99
+            ],
+            [
+              0.02,
+              0.99
+            ]
+          ]
+        },
+        {
+          "seat_id": "T01_N",
+          "polygon": [
+            [
+              0.18,
+              0.58
+            ],
+            [
+              0.34,
+              0.58
+            ],
+            [
+              0.34,
+              0.7
+            ],
+            [
+              0.18,
+              0.7
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T02",
+      "zone": "patio_right_front",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.66,
+          0.67
+        ],
+        [
+          0.85,
+          0.67
+        ],
+        [
+          0.98,
+          0.8
+        ],
+        [
+          0.74,
+          0.82
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T02_S",
+          "polygon": [
+            [
+              0.58,
+              0.68
+            ],
+            [
+              0.96,
+              0.68
+            ],
+            [
+              0.96,
+              0.99
+            ],
+            [
+              0.58,
+              0.99
+            ]
+          ]
+        },
+        {
+          "seat_id": "T02_N",
+          "polygon": [
+            [
+              0.65,
+              0.56
+            ],
+            [
+              0.76,
+              0.56
+            ],
+            [
+              0.76,
+              0.69
+            ],
+            [
+              0.65,
+              0.69
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T03",
+      "zone": "patio_left_mid",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.22,
+          0.58
+        ],
+        [
+          0.44,
+          0.58
+        ],
+        [
+          0.44,
+          0.65
+        ],
+        [
+          0.22,
+          0.65
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T03_ALL",
+          "polygon": [
+            [
+              0.18,
+              0.5
+            ],
+            [
+              0.45,
+              0.5
+            ],
+            [
+              0.45,
+              0.72
+            ],
+            [
+              0.18,
+              0.72
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    },
+    {
+      "table_id": "T04",
+      "zone": "patio_right_mid",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.73,
+          0.59
+        ],
+        [
+          0.87,
+          0.59
+        ],
+        [
+          0.87,
+          0.66
+        ],
+        [
+          0.73,
+          0.66
+        ]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T04_ALL",
+          "polygon": [
+            [
+              0.65,
+              0.5
+            ],
+            [
+              0.91,
+              0.5
+            ],
+            [
+              0.91,
+              0.7
+            ],
+            [
+              0.65,
+              0.7
+            ]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": ""
+    }
+  ],
+  "thresholds": {
+    "occupied_enter_ms": 5000,
+    "absence_grace_ms": 15000,
+    "reoccupy_dirty_confirm_ms": 10000,
+    "dirty_confirm_ms": 3000,
+    "clear_confirm_ms": 5000,
+    "cleaning_alert_delay_ms": 60000,
+    "vote_window_size": 5,
+    "items_enter_votes": 4,
+    "items_exit_votes": 1,
+    "seated_enter_votes": 4,
+    "seated_exit_votes": 1,
+    "min_confidence_enter_unknown": 0.35,
+    "min_confidence_exit_unknown": 0.45,
+    "max_occlusion_enter_unknown": 0.55,
+    "max_occlusion_exit_unknown": 0.4,
+    "unknown_enter_ms": 2000,
+    "unknown_exit_ms": 2000,
+    "max_frame_gap_ms": 3000
+  }
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "delever-vision"
+version = "0.1.0"
+description = "Table occupancy, cleanliness state machine, and CV evaluation pipeline for Delever Vision"
+requires-python = ">=3.10"
+dependencies = [
+    "ultralytics>=8.3.0",
+    "opencv-python>=4.10.0",
+    "roboflow>=1.1.49",
+    "imagehash>=4.3.1",
+    "Pillow>=10.4.0",
+    "numpy>=1.26.0",
+    "pandas>=2.2.0",
+    "scikit-learn>=1.5.0",
+    "pydantic>=2.9.0",
+    "pyyaml>=6.0.2",
+    "requests>=2.32.0",
+    "pytest>=8.3.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

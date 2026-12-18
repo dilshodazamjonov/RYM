@@ -1,0 +1,335 @@
+{
+  "$defs": {
+    "Resolution": {
+      "properties": {
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "title": "Resolution",
+      "type": "object"
+    },
+    "SeatZone": {
+      "description": "Polygonal region around a table where seated guests appear.",
+      "properties": {
+        "seat_id": {
+          "description": "Stable seat zone identifier, e.g. T01_S1",
+          "title": "Seat Id",
+          "type": "string"
+        },
+        "polygon": {
+          "description": "Normalized [x, y] vertices (0..1) outlining the seat zone",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Polygon",
+          "type": "array"
+        }
+      },
+      "required": [
+        "seat_id",
+        "polygon"
+      ],
+      "title": "SeatZone",
+      "type": "object"
+    },
+    "StateMachineConfig": {
+      "description": "Hysteresis, minimum-duration, and occlusion/dropout thresholds (in ms).",
+      "properties": {
+        "occupied_enter_ms": {
+          "default": 5000,
+          "description": "Minimum sustained seated presence to enter occupied (filters passing waiters)",
+          "minimum": 500,
+          "title": "Occupied Enter Ms",
+          "type": "integer"
+        },
+        "absence_grace_ms": {
+          "default": 15000,
+          "description": "Grace period before ending occupied (prevents brief absence split)",
+          "minimum": 1000,
+          "title": "Absence Grace Ms",
+          "type": "integer"
+        },
+        "reoccupy_dirty_confirm_ms": {
+          "default": 10000,
+          "description": "Sustained seated presence required to flag reoccupation of a dirty table",
+          "minimum": 1000,
+          "title": "Reoccupy Dirty Confirm Ms",
+          "type": "integer"
+        },
+        "dirty_confirm_ms": {
+          "default": 3000,
+          "description": "Sustained visible items required to confirm dirty state",
+          "minimum": 500,
+          "title": "Dirty Confirm Ms",
+          "type": "integer"
+        },
+        "clear_confirm_ms": {
+          "default": 5000,
+          "description": "Sustained visibly clear surface required to confirm clear and resolve incidents",
+          "minimum": 500,
+          "title": "Clear Confirm Ms",
+          "type": "integer"
+        },
+        "cleaning_alert_delay_ms": {
+          "default": 60000,
+          "description": "Observed dirty duration (from departure) before opening cleaning_opened",
+          "minimum": 1000,
+          "title": "Cleaning Alert Delay Ms",
+          "type": "integer"
+        },
+        "vote_window_size": {
+          "default": 5,
+          "description": "Sliding window length for raw signal smoothing",
+          "maximum": 30,
+          "minimum": 1,
+          "title": "Vote Window Size",
+          "type": "integer"
+        },
+        "items_enter_votes": {
+          "default": 4,
+          "description": "Minimum votes in window to assert items_present=True",
+          "minimum": 1,
+          "title": "Items Enter Votes",
+          "type": "integer"
+        },
+        "items_exit_votes": {
+          "default": 1,
+          "description": "Maximum votes in window to assert items_present=False",
+          "minimum": 0,
+          "title": "Items Exit Votes",
+          "type": "integer"
+        },
+        "seated_enter_votes": {
+          "default": 4,
+          "description": "Minimum votes in window to assert seated_present=True",
+          "minimum": 1,
+          "title": "Seated Enter Votes",
+          "type": "integer"
+        },
+        "seated_exit_votes": {
+          "default": 1,
+          "description": "Maximum votes in window to assert seated_present=False",
+          "minimum": 0,
+          "title": "Seated Exit Votes",
+          "type": "integer"
+        },
+        "min_confidence_enter_unknown": {
+          "default": 0.35,
+          "description": "Confidence below this enters unknown",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min Confidence Enter Unknown",
+          "type": "number"
+        },
+        "min_confidence_exit_unknown": {
+          "default": 0.45,
+          "description": "Confidence at or above this can exit unknown",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min Confidence Exit Unknown",
+          "type": "number"
+        },
+        "max_occlusion_enter_unknown": {
+          "default": 0.55,
+          "description": "Occlusion at or above this enters unknown",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Max Occlusion Enter Unknown",
+          "type": "number"
+        },
+        "max_occlusion_exit_unknown": {
+          "default": 0.4,
+          "description": "Occlusion at or below this can exit unknown",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Max Occlusion Exit Unknown",
+          "type": "number"
+        },
+        "unknown_enter_ms": {
+          "default": 2000,
+          "description": "Sustained occlusion/low confidence before emitting unknown (dropouts enter immediately)",
+          "minimum": 0,
+          "title": "Unknown Enter Ms",
+          "type": "integer"
+        },
+        "unknown_exit_ms": {
+          "default": 2000,
+          "description": "Sustained clear visibility required before leaving unknown",
+          "minimum": 0,
+          "title": "Unknown Exit Ms",
+          "type": "integer"
+        },
+        "max_frame_gap_ms": {
+          "default": 3000,
+          "description": "Timestamp gap exceeding this is treated as a camera dropout",
+          "minimum": 500,
+          "title": "Max Frame Gap Ms",
+          "type": "integer"
+        }
+      },
+      "title": "StateMachineConfig",
+      "type": "object"
+    },
+    "TableConfig": {
+      "description": "Fixed table definition with tabletop outline, seat zones, and capacity.",
+      "properties": {
+        "table_id": {
+          "description": "Stable table identifier, e.g. T01",
+          "title": "Table Id",
+          "type": "string"
+        },
+        "zone": {
+          "description": "Floor zone label, e.g. window, center, patio",
+          "title": "Zone",
+          "type": "string"
+        },
+        "seat_count": {
+          "description": "Number of seats at this table",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Seat Count",
+          "type": "integer"
+        },
+        "table_outline": {
+          "description": "Normalized [x, y] polygon outlining the tabletop surface",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Table Outline",
+          "type": "array"
+        },
+        "seat_zones": {
+          "description": "Polygons covering the seating area(s) around the tabletop",
+          "items": {
+            "$ref": "#/$defs/SeatZone"
+          },
+          "title": "Seat Zones",
+          "type": "array"
+        },
+        "excluded": {
+          "default": false,
+          "description": "Exclude table from live alerts (e.g. reserved, closed, obstructed)",
+          "title": "Excluded",
+          "type": "boolean"
+        },
+        "notes": {
+          "default": "",
+          "description": "Optional operator note",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "table_id",
+        "zone",
+        "seat_count",
+        "table_outline"
+      ],
+      "title": "TableConfig",
+      "type": "object"
+    }
+  },
+  "description": "Per-clip / per-camera spatial configuration shared with Dilshod.",
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "camera_id": {
+      "description": "Stable camera identifier, e.g. hall",
+      "title": "Camera Id",
+      "type": "string"
+    },
+    "clip_id": {
+      "description": "Identifier of the source clip or stream",
+      "title": "Clip Id",
+      "type": "string"
+    },
+    "video_path": {
+      "default": "",
+      "description": "Workspace-relative path to the clip (if running on recorded footage)",
+      "title": "Video Path",
+      "type": "string"
+    },
+    "split": {
+      "default": "dev",
+      "description": "Dataset role: dev (tuning/prototyping), eval (reserved evaluation only), or demo",
+      "enum": [
+        "dev",
+        "eval",
+        "demo"
+      ],
+      "title": "Split",
+      "type": "string"
+    },
+    "resolution": {
+      "$ref": "#/$defs/Resolution"
+    },
+    "fps_hint": {
+      "default": 30.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Fps Hint",
+      "type": "number"
+    },
+    "sample_fps": {
+      "default": 2.0,
+      "description": "Target sampling rate for CV inference",
+      "exclusiveMinimum": 0.0,
+      "title": "Sample Fps",
+      "type": "number"
+    },
+    "tables": {
+      "items": {
+        "$ref": "#/$defs/TableConfig"
+      },
+      "minItems": 1,
+      "title": "Tables",
+      "type": "array"
+    },
+    "thresholds": {
+      "$ref": "#/$defs/StateMachineConfig"
+    }
+  },
+  "required": [
+    "camera_id",
+    "clip_id",
+    "resolution",
+    "tables"
+  ],
+  "title": "CameraConfig",
+  "type": "object"
+}
