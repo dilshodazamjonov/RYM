@@ -1,237 +1,135 @@
 # Delever Vision
 
-**Intelligent restaurant monitoring and operational analytics.**
+**A restaurant floor dashboard that shows staff which tables need attention and gives managers a record of visitor flow, seating and cleaning delays.**
 
-## Project overview
+> Hackathon MVP · Implementation plan. The demo uses recorded footage. Model accuracy and restaurant impact have yet to be measured.
 
-Delever Vision converts camera footage and restaurant operational data into business metrics, actionable incidents and automated management reports, so managers of one or many branches can monitor operations without watching CCTV.
+[Training data and videos](sources.md) · [Team checklist](tasks.md) · [Model handoff](#model-handoff)
 
-> **Status:** hackathon design. Nothing is implemented or measured yet. **MVP** marks the 48-hour build and **Future** the roadmap.
+## Presentation layout
 
-## Business problem
+One synchronized player drives both panels. Switch between **Staff** and **Manager** on the left while the camera stays on the right.
 
-Delever's challenge is *"AI vision in restaurants — Cameras that understand what happens inside a restaurant: order packing, cleanliness, people flow, customer reactions."* Delever's CEO confirmed seven problems without ranking them: visitor counts and customers leaving without purchase, table occupancy duration, underused seating, dish preparation speed, packing accuracy and assembly time, dirty tables and restrooms with cleaning notifications, and customer satisfaction. Each maps to one area below.
-
-## Core capabilities
-
-| Area | Capability | Scope |
-| --- | --- | --- |
-| Visitor flow | Directional counting, occupancy, peak periods; walkouts from visits matched to orders | MVP; walkouts Future |
-| Table occupancy | State, dining duration, occupancy %, turnover | MVP |
-| Spatial utilization | Occupancy heatmaps; underused tables and zones | MVP |
-| Cleanliness | Dirty tables, cleaning delays, incidents; restrooms without cameras | MVP; restrooms Future |
-| Kitchen performance | Preparation time against expected, delays, bottlenecks | Future |
-| Packing verification | Expected versus detected packaging; assembly time | Future |
-| Customer satisfaction | Dissatisfaction rate from explicit reviews, linked to delays | Future |
-
-## Hackathon MVP
-
-Five connected capabilities share one vision pipeline:
-
-1. **Visitor counting:** pretrained person detection, ByteTrack and a directional entrance line.
-2. **Table occupancy:** state, dining duration and turnover per table.
-3. **Spatial heatmaps:** historical table occupancy on a floor plan.
-4. **Dirty tables:** detection, cleaning delays and incidents.
-5. **Management layer:** dashboard, reports and Telegram notifications.
-
-The minimum reliable demo processes recorded footage end to end, producing a Telegram alert and a daily report. **Stretch:** live webcam input and separating customers from staff.
-
-## System architecture
-
-```mermaid
-flowchart LR
-    subgraph inputs["Inputs"]
-        CAM["MP4 files, webcam,<br/>RTSP cameras"]
-        CFG["Branch config: table regions,<br/>entrance line, thresholds"]
-        SIM["Simulated orders<br/>and reviews"]
-        FUT["Delever KDS, CRM,<br/>QR orders (future)"]
-    end
-    subgraph worker["CV worker, one per camera"]
-        ING["OpenCV ingestion<br/>video timestamps"] --> PER["YOLO11 person model<br/>and ByteTrack"]
-        ING --> TAB["YOLO11 table-state model"]
-        PER --> EVT["Line crossing, region<br/>matching, smoothing"]
-        TAB --> EVT
-    end
-    subgraph backend["Backend"]
-        API["FastAPI"] --> DB[("SQLite")]
-        DB --> KPI["Sessions and KPIs<br/>Pandas"]
-        DB --> INC["Incident rules"]
-    end
-    CAM --> ING
-    CFG --> EVT
-    CFG --> INC
-    EVT -->|"JSON events and snapshots"| API
-    SIM --> API
-    FUT -.-> API
-    KPI --> DASH["Streamlit dashboard"]
-    KPI --> REP["Scheduled reports"]
-    INC --> DASH
-    INC --> TG["Telegram bot"]
-    REP --> TG
-```
-
-Each camera's worker sends only events and snapshots to the backend, and raw video stays local.
-
-## Computer vision pipeline
-
-OpenCV samples each stream at a fixed rate and stamps observations with video time, so recordings replay faithfully. A COCO-pretrained YOLO11n detects people, and ByteTrack (`tracker="bytetrack.yaml"`, `persist=True`) keeps their IDs. Each track crossing the entrance line counts once, as an entry or an exit by direction. A fine-tuned YOLO11n or YOLO11s labels tables `occupied`, `unoccupied_clean` or `unoccupied_dirty`. Detections are matched to predefined table regions by overlap, so table IDs come from configuration rather than the tracker.
-
-| Situation | Handling |
+| Left · Application · 40% | Right · Camera replay · 60% |
 | --- | --- |
-| Noisy frames | k of n agreeing frames, for example 8 of 10 |
-| Temporary absence | A grace period before `occupied` ends |
-| Occlusion, low confidence, camera drop | `unknown`; timers pause, time logged |
-| Duplicate alerts | One open incident per table and type |
-| Moved furniture | Sustained low region overlap triggers reconfiguration, not a state change |
+| **Staff** — Cleaning queue, table ID, zone, elapsed wait and actions | Table outlines, state labels and a countdown above each table awaiting a check |
+| **Manager** — Entries, exits, cashier visits, heatmaps and shift totals | Anonymous tracks, movement trails, entrance line and cashier zone |
+
+Use one playback bar with play, pause, restart, seek and **1× / 2× / 5× / 10×** speeds. Display video time, speed and a visible replay label. Staff can use the queue independently of the presentation view.
+
+### Scene 1 · A table needs clearing
+
+In this example, guests leave Table 4 with dishes on it at 00:05. The camera keeps the table in view. At **00:35**, a single request appears on the left. At **5×**, the 30-second wait takes six seconds on stage.
+
+| Video time | Right panel | Left panel |
+| --- | --- | --- |
+| 00:00 | T04 occupied | No task |
+| 00:05 | T04 empty, dishes visible | No task while the timer runs |
+| 00:20 | 15 seconds remaining | Queue unchanged |
+| 00:35 | T04 marked overdue | **T04 · Window · Check for clearing** appears with a tabletop crop |
+| 00:50 | Clear surface confirmed | Request moves to history. Total wait 45 seconds, including 15 seconds after the alert. |
+
+Staff can choose **Acknowledge**, **Still in use** or **Dismiss with reason**. Acknowledging a task leaves it open. A visually clear surface closes it after a stable observation. A returning guest sends an open check to review. The camera cannot confirm sanitation or whether a guest has finished eating.
+
+### Scene 2 · Follow a visitor
+
+Switch the left panel to Manager. Follow one anonymous track from entry to exit. The dashboard updates the entrance count, time spent in view, cashier-zone visits and movement heatmap. Show a second visitor who exits without reaching the cashier.
+
+Use **No cashier visit observed** for a complete track that bypasses the counter. A cashier visit cannot establish a purchase. Exclude broken tracks from visit-duration and cashier-visit rates. Keep track IDs local to one camera and replay.
+
+## Table decisions
 
 ```mermaid
-stateDiagram-v2
-    [*] --> unknown
-    unknown --> occupied: reliable view, guests seated
-    unknown --> unoccupied_clean: reliable view, table clear
-    unknown --> unoccupied_dirty: reliable view, items left
-    unoccupied_clean --> occupied: seated in k of n frames
-    occupied --> unoccupied_dirty: vacant past grace period, items left
-    occupied --> unoccupied_clean: vacant past grace period, table clear
-    unoccupied_dirty --> unoccupied_clean: clear in k of n frames, cleaning recorded
-    unoccupied_dirty --> occupied: seated before cleaning, flagged
-    occupied --> unknown: occlusion or camera drop
-    unoccupied_clean --> unknown: occlusion or camera drop
-    unoccupied_dirty --> unknown: occlusion or camera drop
+flowchart TD
+    A["Observe table"] --> B{"Table state"}
+    B -->|Occupied| C["Time seat use"]
+    B -->|Unknown| D["Pause and recheck"]
+    B -->|Empty and dirty| E["Time visible delay"]
+    B -->|Empty and clear| F["Count seating choices"]
+    E -->|30 seconds| G["Open one staff check"]
+    G -->|Clear confirmed| H["Log resolution"]
+    G -->|Guests return| I["Review check"]
+    F -->|Repeatedly passed over| J["Location review"]
 ```
 
-The CV worker sends events in this form to the analytics backend:
+- **Dirty table** — Start the timer after a confirmed vacancy with visible leftovers. Cancel a pending check if guests return or the table clears. Pause during brief occlusion. A prolonged gap requires a fresh observation before acting. Suppress duplicate requests.
+- **Clean table** — Count an opportunity only when a group chooses among available tables of equal capacity. Exclude closed, reserved, obscured and dirty tables. If five consecutive eligible groups choose alternatives, flag the location once per shift for manager review. Quiet periods add no opportunities.
+- **Unknown** — Low confidence, an obstructed view or an unmatched table produces no automatic clearance. Track missing coverage separately.
 
-```json
-{
-  "event_id": "b01-cam02-000481",
-  "event_type": "table_state_changed",
-  "branch_id": "b01",
-  "camera_id": "cam02",
-  "table_id": "T04",
-  "video_ts_s": 4930.5,
-  "wall_ts": "2026-12-19T13:42:10+05:00",
-  "previous_state": "occupied",
-  "state": "unoccupied_dirty",
-  "votes": { "agreeing": 9, "window": 10 },
-  "mean_confidence": 0.81,
-  "data_origin": "recorded",
-  "snapshot": "b01/cam02/T04_134210.jpg",
-  "model": "table-state-yolo11s-v1"
-}
+The 30-second alert and five-choice rule are adjustable demonstration settings. Neither establishes a service standard or proves a table is poorly located.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["Otabek · Colab L4"] -->|Trained model| B["Table detector"]
+    C["MP4 and video timestamps"] --> B
+    C --> D["Person detector and ByteTrack"]
+    B --> E["Table events"]
+    D --> F["Visitor events"]
+    E --> G["FastAPI and SQLite"]
+    F --> G
+    G --> H["Staff queue"]
+    G --> I["Manager analytics"]
+    G --> J["Synchronized replay"]
 ```
 
-## Event processing and operational metrics
+**Otabek** trains the table detector on the L4, validates unseen footage and supplies the table rules and configuration. **Dilshod** owns visitor tracking, model integration, the backend service, the Claude-assisted frontend and deployment. The demo runs on the RTX 4060 without a live Colab connection.
 
-The backend rebuilds table sessions from state changes and checks incident rules on every event and on a timer. A dirty-table incident opens when `unoccupied_dirty` exceeds a configurable threshold. Its severity rises with overdue time and peak hours, and it re-alerts only on escalation. It resolves when the table becomes clean or a manager closes it.
-
-| KPI | Formula |
+| Component | Planned implementation |
 | --- | --- |
-| Visitors present | Entries − exits since opening |
-| Dining duration | Session end − start, excluding sessions with long `unknown` gaps |
-| Occupancy % | `occupied` time ÷ observed (non-`unknown`) time |
-| Turnover rate | Completed sessions ÷ tables ÷ opening hours |
-| Cleaning delay | Time from `unoccupied_dirty` to `unoccupied_clean` |
-| Peak period | Hours above the 80th percentile of entries |
-| Recurring problem | Same table and incident type ≥ 3 times in 7 days |
-| Unknown share | `unknown` time ÷ monitored time |
+| Video | OpenCV decodes footage. Camera-specific JSON defines tables, capacities, entrance lines and cashier zones. |
+| Visitor tracking | A pretrained YOLO person detector and ByteTrack produce anonymous trajectories. Count directional crossings and accumulate time at each track’s bottom-center point. |
+| Table monitoring | A fine-tuned YOLO detector predicts three table classes. Match detections to fixed table IDs and smooth them across frames. Recalibrate moved tables. |
+| Backend | FastAPI loads the model once. SQLite stores events, checks, staff responses and resolutions. |
+| Frontend | Staff queue, manager dashboard and split-screen demo share the same event history. |
 
-```mermaid
-flowchart LR
-    E["CV events"] --> S[("Event store")]
-    S --> M["Sessions and KPIs"]
-    S --> R{"Threshold<br/>exceeded?"}
-    R -->|"new problem"| I["Open incident<br/>with snapshot"]
-    R -->|"already open"| U["Update duration<br/>and severity"]
-    I --> T["Telegram alert"]
-    U -->|"if escalated"| T
-    T --> X{"Table clean or<br/>manager closes"}
-    X --> C["Resolved,<br/>delay recorded"]
-    M --> D["Dashboard"]
-    M --> P["Shift and daily reports"]
-    C --> P
-    P --> T
+### Model handoff
+
+Otabek trains on [Clean Table v4 and approved local footage](sources.md#labeled-images). Deliver one versioned folder to Dilshod.
+
+| Deliverable | Required contents |
+| --- | --- |
+| `best.pt` and `data.yaml` | Trusted trained checkpoint and exact class-index mapping for `occupied`, `unoccupied_clean` and `unoccupied_dirty` |
+| `inference.json` | Model version, input size, confidence and IoU thresholds, preprocessing and tested package versions |
+| `predict.py` and `requirements.txt` | Minimal example that loads the checkpoint, runs a frame and returns boxes, confidence scores and class names, plus pinned dependencies |
+| `tables.json` | Camera ID, source resolution, table polygons, IDs, zones and seat capacities for the demo clip |
+| `sample.mp4` and `expected.jsonl` | Approved short clip and expected timestamped state changes for integration testing |
+| `metrics.json` | Held-out class counts, precision, recall, timing error and unknown coverage |
+
+Dilshod first runs the sample on the 4060 and compares table IDs, states and timestamps with Otabek’s reference. Then wrap the tested prediction function in the backend service. The backend maps the three classes to `occupied`, `clear` and `dirty`, with `unknown` for unreliable observations. Keep inference separate from the player.
+
+### Proposed service interface
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Report model version, loaded classes and inference device |
+| `POST /runs` | Start analysis of an approved clip and layout. Return a run ID. |
+| `GET /runs/{id}/events` | Return ordered detections, table transitions, visitor events and incidents for replay |
+| `POST /incidents/{id}/actions` | Record a staff decision against the existing incident |
+
+Use video milliseconds for all durations. Example events from one recording:
+
+```jsonl
+{"run_id":"demo1","event_id":"t1","ts_ms":5000,"camera_id":"hall","type":"table_state","table_id":"T04","state":"dirty"}
+{"run_id":"demo1","event_id":"t2","ts_ms":35000,"camera_id":"hall","type":"cleaning_opened","table_id":"T04","incident_id":"C04"}
+{"run_id":"demo1","event_id":"t3","ts_ms":50000,"camera_id":"hall","type":"cleaning_resolved","table_id":"T04","incident_id":"C04"}
 ```
 
-```text
-DAILY REPORT · Branch 1 · 19 Dec 2026 · ILLUSTRATIVE VALUES, NOT MEASURED
-Entries 412 · Peak 13:00-14:00 · Avg dining 38 min · Occupancy 61% · Unknown time 3%
-Median cleaning delay 7 min (threshold 5 min) · 4 dirty-table incidents, 1 unresolved
-Recurring: T04 left dirty over 5 min at lunch peak, 5th time this week
-Underused: T11-T12 occupied 9% of observed time vs 58% room average
-Actions: add one staff member to T01-T06 from 13:00 to 14:30;
-         check T11-T12 for glare or draught before changing the layout
-```
+For reliable accelerated playback, process the clip once with the actual models and cache the resulting timestamped events and overlays. Scrubbing rebuilds the screen at the selected timestamp. Deduplicate by run and event ID. Replaying the clip must never resend external notifications.
 
-## Datasets and data sources
+## Manager report
 
-| Dataset | Size | Relevant classes | Intended use | Limitations |
-| --- | --- | --- | --- | --- |
-| [Clean Table Detection](https://universe.roboflow.com/rohith-vr9nb/clean-table/dataset/4) (primary) | 857 images: 613 train, 182 valid, 62 test | occupied, unoccupied_clean, unoccupied_dirty | Table-state model; YOLO11 export | Small; viewpoints may differ; CC BY 4.0 |
-| [AI Smart Restaurant Surveillance](https://universe.roboflow.com/wassimas-workspace/ai-smart-restaurant-surveillance-veh3i-44wnt) | 2,996 images, 12 classes | customer, staff, waiter, table_dirty, table_occupied, table_unoccupied, takeaway_bag and more | Customers versus staff | Different label names; CC BY 4.0 |
-| [Restaurant Front of House V1](https://universe.roboflow.com/fyp-0xnal/restaurant-foh-v1-knsgk) | 1,945 images, 8 classes | occupied, customer, queue, hand_raised, unoccupied_clean, unoccupied_dirty | Extra table and queue data | Consistency unchecked; CC BY 4.0 |
-| [MICC People Counting](https://www.micc.unifi.it/vim/datasets/micc-people-counting) | RGB-D sequences: FLOW 1,260, QUEUE 918, GROUPS 1,180 frames | People | Counting and occlusion tests | Depth sensor; citation required; confirm terms and access |
-| Local footage | To be recorded | All MVP events | Fine-tuning and final evaluation | Staged scenes |
+- **Visitors** — Entries, exits, peak traffic, duration of complete tracks and cashier-visit share.
+- **Tables** — Average complete seating duration, turnover count and occupied minutes divided by observable open minutes. Keep the seating map separate from visitor movement density.
+- **Operations** — Open checks, time from vacancy to visible clearing, staff corrections and repeated location flags with their opportunity counts.
 
-Local footage of consenting volunteers is filmed by an elevated fixed camera in a permitted, restaurant-like space. It covers entrances, exits, seating changes, absences, abandoned dishes, cleaning, lighting changes and occlusion. Public dataset figures come from their pages and are re-checked at download. Before datasets are merged, annotations, viewpoints and classes are inspected and mapped to one schema. Splits follow recording sessions, never adjacent frames, and published scores are never presented as ours.
+## Demo acceptance checklist
 
-Data is **real** (public datasets and our recordings), **simulated** (orders, QR table orders and reviews in Delever-like JSON) or **planned** (Delever KDS, CRM and QR data, with access unconfirmed).
+- [ ] Compare entry and exit counts with a hand tally. Include a turn-back, a group and a lost track.
+- [ ] Verify that a 30-second dirty interval triggers one check at the same video timestamp at 1× and 5×. Test early clearing, occlusion and a guest returning.
+- [ ] Confirm that five qualifying choices produce one location flag. Five empty minutes produce none.
+- [ ] Compare the L4 and 4060 runs on the same clip. Report misses, false checks, unknown time and processing speed.
+- [ ] Test pause, rewind and restart without duplicate incidents. Rehearse offline with the cached replay.
 
-## Technology stack
-
-| Component | Choice | Note |
-| --- | --- | --- |
-| Vision | Python, OpenCV, [YOLO11n/s](https://docs.ultralytics.com/models/yolo11/) | [COCO](https://docs.ultralytics.com/datasets/detect/coco/)-pretrained person model; fine-tuned table model |
-| Tracking | ByteTrack through [Ultralytics tracking](https://docs.ultralytics.com/modes/track/) | Selected explicitly, as it is not the default |
-| Backend | FastAPI, SQLite | A single process for the prototype |
-| Analytics | Pandas | Enough for prototype volumes |
-| Interface | Streamlit, Telegram Bot API | |
-| Hardware | RTX 4060 Laptop GPU (8 GB VRAM), about 40 GB RAM | Benchmarked before any throughput claim |
-
-## Evaluation strategy
-
-All metrics use independently recorded footage that was never used for training or tuning. Targets are proposals.
-
-| Metric | Definition | Proposed target |
-| --- | --- | --- |
-| Directional counting accuracy | 1 − \|counted − true\| ÷ true, per direction | ≥ 90% |
-| Occupancy classification | Macro F1 over three states, per second, `unknown` excluded | ≥ 0.85 |
-| Duration error | Median absolute error, dining and cleaning durations | ≤ 15 s |
-| Cleaning detection | Precision and recall of dirty-table incidents | ≥ 0.9 each |
-| False alerts per hour | Unmatched incidents per camera-hour | ≤ 1 |
-| Unknown observation time | `unknown` time ÷ monitored time | Reported |
-| Inference latency | Milliseconds per frame per model, RTX 4060 | Benchmarked |
-| Processing speed | Sustained frames per second per stream | ≥ sampling rate |
-
-## Two-day implementation roadmap
-
-**Otabek (Computer Vision):** dataset inspection, annotation, training, detection, tracking, spatial calibration and CV evaluation. **Dilshod (ML and Data):** event schemas, backend, database, analytics, incidents, dashboard, reporting and integration. Both start by freezing the event and region formats and finish by rehearsing the demo with measured results.
-
-| Block | Otabek | Dilshod |
-| --- | --- | --- |
-| Day 1, morning | Inspect and remap datasets; record footage | Event schema, SQLite, FastAPI, simulated data |
-| Day 1, evening | Fine-tune the table model; tracking and line crossing | Sessions, KPIs, incident rules on synthetic events |
-| Day 2, morning | Region matching, smoothing, `unknown`; label held-out footage | Dashboard, heatmap, Telegram, report; integration |
-| Day 2, afternoon | CV metrics, latency and speed benchmarks | Incident precision and recall, false alerts |
-
-## Future integrations
-
-| Module | Delever source | Planned use |
-| --- | --- | --- |
-| Kitchen performance | [KDS](https://www.delever.uz/products/kds): per-order timers; the cook marks orders ready | Preparation time against expected, delays |
-| Walkout estimation | [QR ordering](https://www.delever.uz/en/solutions/cafe): the table number comes with the order | Unmatched table sessions become walkout candidates |
-| Customer satisfaction | [CRM](https://www.delever.uz/en/products/crm): ratings linked to order, branch and courier | Dissatisfaction rate versus waits and cleaning delays |
-| Packing verification | [Menu modifiers and combos](https://www.delever.uz/en/solutions/burger) | Expected versus detected packaging at a packing camera |
-| Restrooms | Inspection records, cleaning requests, non-camera sensors | Cleaning incidents without cameras |
-
-Delever's [integrator API documentation](https://delever.gitbook.io/delever/for-developers/soon), marked obsolete, lists endpoints for orders, order status and menu composition. Access is unconfirmed.
-
-## Limitations
-
-- Table states show visible items, not sanitation.
-- Walkouts are estimates: groups, staff and couriers make "visitors minus orders" wrong.
-- Satisfaction relies on explicit reviews, with no facial emotion recognition.
-- Packing verification cannot see sealed contents or confirm what enters a bag.
-- Crowding, occlusion and glare reduce accuracy, shown as `unknown` time.
-- YOLO11 is AGPL-3.0, COCO images follow Flickr terms and MICC requires citation.
-- Deployment needs signage, consent and snapshot retention rules. Restrooms are never filmed.
+**Later scope** — Telegram delivery, live camera feeds, purchase matching, kitchen timing, packing verification and customer feedback. The MVP needs no live Delever API access.
