@@ -23,10 +23,15 @@ def main() -> None:
     parser.add_argument(
         "--backend",
         choices=["coco", "clean_table"],
-        default="coco",
-        help="Detector backend",
+        default="clean_table",
+        help="Detector backend (default: clean_table)",
     )
-    parser.add_argument("--weights", type=str, default="yolo11n.pt", help="YOLO weights path")
+    parser.add_argument(
+        "--weights",
+        type=str,
+        default=None,
+        help="YOLO weights path (defaults to weights/table_state_yolo11n.pt for clean_table or data/models/yolo11n.pt for coco)",
+    )
     parser.add_argument("--out-events", type=Path, required=True, help="Output JSONL path")
     parser.add_argument("--snapshots-dir", type=Path, default=None, help="Optional snapshot dir")
     parser.add_argument("--max-seconds", type=float, default=None, help="Optional clip duration cap")
@@ -36,10 +41,12 @@ def main() -> None:
     video_path = args.video or Path(cam_cfg.video_path)
 
     if args.backend == "coco":
-        detector = CocoYoloTableDetector(weights=args.weights)
+        coco_weights = args.weights or "data/models/yolo11n.pt"
+        detector = CocoYoloTableDetector(weights=coco_weights)
     else:
+        table_weights = args.weights or "weights/table_state_yolo11n.pt"
         detector = CleanTableModelDetector(
-            weights=args.weights if Path(args.weights).exists() else None
+            weights=table_weights if Path(table_weights).exists() else None
         )
 
     _, stats = run_video_pipeline(

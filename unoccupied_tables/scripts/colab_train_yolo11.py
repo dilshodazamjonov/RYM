@@ -1,4 +1,4 @@
-"""Google Colab L4 training script for Delever Vision baseline table-state model.
+r"""Google Colab L4 training script for Delever Vision baseline table-state model.
 
 Trains YOLO11n strictly on `train/` and `val/` from `train_val_colab.zip`
 (the frozen `test/` split is intentionally excluded from the Colab archive).
