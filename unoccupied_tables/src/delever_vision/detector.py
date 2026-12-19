@@ -106,6 +106,9 @@ class CocoYoloTableDetector(BaseTableDetector):
         imgsz: int = 640,
         device: str | None = None,
         change_scorer: TabletopChangeScorer | None = None,
+        tableware_weights: str | Path | None = None,
+        tableware_conf: float = 0.35,
+        tableware_imgsz: int = 320,
     ) -> None:
         from ultralytics import YOLO
 
@@ -118,6 +121,12 @@ class CocoYoloTableDetector(BaseTableDetector):
         self.device = device
         self.change_scorer = change_scorer
         self._target_classes = sorted({COCO_PERSON_CLASS, *COCO_DISH_CLASSES})
+        self.tableware_conf = tableware_conf
+        self.tableware_imgsz = tableware_imgsz
+        self._tableware_model = None
+        if tableware_weights is not None and Path(tableware_weights).exists():
+            self._tableware_model = YOLO(str(tableware_weights))
+            self.name = f"cctv_live_{Path(weights).stem}"
 
     def run_raw_detections(self, frame: np.ndarray) -> list[Detection]:
         h, w = frame.shape[:2]
@@ -270,7 +279,7 @@ class CocoYoloTableDetector(BaseTableDetector):
         seated_present = len(seated_confs) > 0
         items_present = len(dish_confs) > 0
 
-        # Fixed-camera lighting-invariant tabletop change fallback catches dishes/glasses
+        # Fixed-camera lighting-invariant tabletop change fallback catches dishes/glasses/bags
         # missed by zero-shot COCO (e.g. transparent glassware or distant trays)
         change_conf: float | None = None
         if (
@@ -284,6 +293,29 @@ class CocoYoloTableDetector(BaseTableDetector):
             if chg.items_detected:
                 items_present = True
                 change_conf = min(0.95, max(0.55, chg.score))
+
+        # Optional open-vocabulary tableware detector on the tight tabletop crop
+        if (
+            not seated_present
+            and not items_present
+            and frame is not None
+            and self._tableware_model is not None
+        ):
+            tight_crop = crop_normalized_box(frame, table_box, context_pad=0.05)
+            if tight_crop.size > 0:
+                tw_res = self._tableware_model.predict(
+                    tight_crop,
+                    conf=self.tableware_conf,
+                    imgsz=self.tableware_imgsz,
+                    device=self.device,
+                    verbose=False,
+                )
+                if tw_res and tw_res[0].boxes is not None and len(tw_res[0].boxes) > 0:
+                    tw_confs = tw_res[0].boxes.conf.cpu().numpy()
+                    max_tw = float(np.max(tw_confs))
+                    if max_tw >= self.tableware_conf:
+                        items_present = True
+                        change_conf = max(change_conf or 0.0, min(0.95, max_tw))
 
         if seated_present:
             # A seated guest leaning slightly over their own table is normal, not camera occlusion

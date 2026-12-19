@@ -44,9 +44,9 @@ def main() -> None:
     parser.add_argument("--run-id", type=str, default="live_demo", help="Deterministic run_id")
     parser.add_argument(
         "--backend",
-        choices=["hybrid_cctv", "crop_cls", "coco", "clean_table"],
-        default="hybrid_cctv",
-        help="Detector backend (default: hybrid_cctv)",
+        choices=["cctv_live", "hybrid_cctv", "crop_cls", "coco", "clean_table"],
+        default="cctv_live",
+        help="Detector backend (default: cctv_live = COCO-960 people + clean-reference diff + YOLO-World tableware)",
     )
     parser.add_argument("--weights", type=str, default=None, help="Primary model weights path")
     parser.add_argument(
@@ -148,7 +148,7 @@ def main() -> None:
         ref_src = args.reference_video if args.reference_video is not None else video_path
         mode = "reference_video" if args.reference_video is not None else "auto_from_video"
         person_det = (
-            CocoYoloTableDetector(weights=args.person_weights)
+            CocoYoloTableDetector(weights=args.person_weights, imgsz=960)
             if Path(args.person_weights).exists()
             else None
         )
@@ -176,7 +176,19 @@ def main() -> None:
         }
 
     # Step 2: Build detector
-    if args.backend == "hybrid_cctv":
+    if args.backend == "cctv_live":
+        coco_w = args.weights or args.person_weights
+        tw_p = Path(args.tableware_weights)
+        detector = CocoYoloTableDetector(
+            weights=coco_w,
+            person_conf=0.30,
+            dish_conf=0.25,
+            imgsz=960,
+            change_scorer=change_scorer,
+            tableware_weights=tw_p if tw_p.exists() else None,
+            tableware_conf=0.35,
+        )
+    elif args.backend == "hybrid_cctv":
         occ_w = args.weights or "weights/table_crop_yolo11s_cls.pt"
         tw_p = Path(args.tableware_weights)
         if tw_p.exists():

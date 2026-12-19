@@ -21,6 +21,7 @@ import numpy as np
 
 from delever_vision.config import CameraConfig, TableConfig
 from delever_vision.detector import (
+    COCO_DISH_CLASSES,
     COCO_PERSON_CLASS,
     CocoYoloTableDetector,
     TableCropClassifierDetector,
@@ -202,9 +203,11 @@ def build_reference_from_video(
             ts_ms = int(round(pos_ms)) if pos_ms and pos_ms > 0 else int(round((fidx / native_fps) * 1000.0))
 
             people_boxes: list[tuple[float, float, float, float]] = []
+            dish_boxes: list[tuple[float, float, float, float]] = []
             if person_detector is not None:
                 raw_dets = person_detector.run_raw_detections(frame)
                 people_boxes = [d.box_norm for d in raw_dets if d.class_id == COCO_PERSON_CLASS]
+                dish_boxes = [d.box_norm for d in raw_dets if d.class_id in COCO_DISH_CLASSES]
 
             room_people = len(people_boxes)
             if quietest_frame is None or room_people < quietest_frame[0]:
@@ -215,6 +218,17 @@ def build_reference_from_video(
                 table_has_person = any(_person_overlaps_table(pb, t) for pb in people_boxes)
                 if table_has_person:
                     continue
+
+                if source_mode == "auto_from_video" and dish_boxes:
+                    table_has_dish = any(
+                        point_in_polygon(
+                            0.5 * (db[0] + db[2]), 0.5 * (db[1] + db[3]), t.table_outline
+                        )
+                        or box_overlap_with_polygon_ratio(db, t.table_outline)[0] >= 0.35
+                        for db in dish_boxes
+                    )
+                    if table_has_dish:
+                        continue
 
                 p_clear: float | None = None
                 if cls_detector is not None:
