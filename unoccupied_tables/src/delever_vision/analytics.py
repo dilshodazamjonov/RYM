@@ -1,0 +1,595 @@
+"""Table utilization analytics, seating heatmap data, and location-issue flagging.
+
+Computes per-table operational metrics from emitted JSONL table events:
+- Occupied time, available clean idle time, uncleared (dirty) time, and unknown time
+  (excluding unknown intervals from observed open time).
+- Average complete visit duration and turnover count (excluding interrupted/cutoff visits).
+- Seating-choice opportunities across comparable clean tables of the same seat_count.
+- Transparent location-observation statuses (`normal`, `observing_clean_idle`,
+  `flag_for_location_inspection`) — leaving the underlying cause open for manager review.
+- Seating utilization heatmap JSON payload + optional visual PNG overlay.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import median
+from typing import Literal, Sequence
+
+import cv2
+import numpy as np
+from pydantic import BaseModel, Field
+
+from delever_vision.config import CameraConfig, Point2D, TableConfig
+from delever_vision.events import TableEvent, TableState
+from delever_vision.geometry import denormalize_polygon
+
+
+LocationStatus = Literal[
+    "normal",
+    "observing_clean_idle",
+    "flag_for_location_inspection",
+    "insufficient_data",
+]
+
+
+class AnalyticsConfig(BaseModel):
+    """Thresholds for comparable underused-table / location-issue flagging."""
+
+    min_choice_opportunities: int = Field(
+        default=10,
+        ge=2,
+        description="Minimum same-capacity choice opportunities before raising a confirmed location flag",
+    )
+    underused_selection_ratio: float = Field(
+        default=0.50,
+        gt=0.0,
+        le=1.0,
+        description="Flag if observed selection rate <= this fraction of expected random rate",
+    )
+    min_observed_ms_for_idle_flag: int = Field(
+        default=30 * 60 * 1000,
+        ge=1000,
+        description="Minimum observed open time (ms) before flagging purely from clean-idle disparity",
+    )
+    idle_disparity_ratio: float = Field(
+        default=0.40,
+        gt=0.0,
+        le=1.0,
+        description="Flag if table occupancy_utilization <= this fraction of same-size peer mean",
+    )
+    min_clear_idle_share_for_flag: float = Field(
+        default=0.60,
+        ge=0.0,
+        le=1.0,
+        description="Table must spend at least this share of observed time visibly clear (not dirty)",
+    )
+    min_peer_utilization_for_flag: float = Field(
+        default=0.25,
+        ge=0.0,
+        le=1.0,
+        description="Same-size peers must be meaningfully used before blaming a quiet table's location",
+    )
+
+
+class TableAnalyticsSummary(BaseModel):
+    table_id: str
+    zone: str
+    seat_count: int
+    excluded: bool = False
+    current_state: str
+
+    # Durations (ms and minutes)
+    occupied_ms: int
+    available_idle_ms: int
+    uncleared_ms: int
+    unknown_ms: int
+    observed_open_ms: int
+
+    occupied_minutes: float
+    available_idle_minutes: float
+    uncleared_minutes: float
+    unknown_minutes: float
+    observed_open_minutes: float
+
+    # Utilization shares (denominator = observed_open_ms, unknown excluded)
+    occupancy_utilization: float
+    available_idle_share: float
+    uncleared_share: float
+    unknown_share: float
+
+    # Visit & turnover metrics (complete visits only)
+    turnover_count: int
+    avg_complete_visit_ms: int | None = None
+    avg_complete_visit_minutes: float | None = None
+
+    # Cleaning incident metrics
+    incidents_opened: int
+    incidents_resolved: int
+    incidents_unresolved: int
+    review_needed_count: int
+    median_cleaning_delay_ms: int | None = None
+
+    # Seating-choice & location-observation tracking
+    choice_opportunities: int
+    choice_selected: int
+    selection_rate: float | None = None
+    expected_random_rate: float | None = None
+    location_observation_status: LocationStatus
+    location_observation_note: str
+
+
+class HeatmapTableCell(BaseModel):
+    table_id: str
+    zone: str
+    seat_count: int
+    table_outline: list[Point2D]
+    occupancy_utilization: float
+    available_idle_share: float
+    uncleared_share: float
+    unknown_share: float
+    current_state: str
+    location_observation_status: LocationStatus
+
+
+class ShiftAnalyticsReport(BaseModel):
+    run_id: str
+    camera_id: str
+    clip_id: str
+    window_start_ms: int
+    window_end_ms: int
+    monitored_duration_ms: int
+    tables: list[TableAnalyticsSummary]
+    seating_heatmap: list[HeatmapTableCell]
+    flagged_for_location_inspection: list[str]
+    observing_for_location_issues: list[str]
+    notes: list[str] = Field(default_factory=list)
+
+
+@dataclass
+class _TableTracker:
+    cfg: TableConfig
+    state: TableState = TableState.UNKNOWN
+    last_ts_ms: int = 0
+    occupied_ms: int = 0
+    clear_ms: int = 0
+    dirty_ms: int = 0
+    unknown_ms: int = 0
+
+    # Visit tracking
+    active_visit_start_ms: int | None = None
+    visit_interrupted: bool = False
+    complete_visit_durations_ms: list[int] = None  # type: ignore[assignment]
+
+    # Choice opportunity tracking
+    choice_opportunities: int = 0
+    choice_selected: int = 0
+    expected_selections_sum: float = 0.0
+
+    # Incident tracking
+    opened_incidents: set[str] = None  # type: ignore[assignment]
+    resolved_incidents: set[str] = None  # type: ignore[assignment]
+    review_incidents: set[str] = None  # type: ignore[assignment]
+    cleaning_delays_ms: list[int] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        self.complete_visit_durations_ms = []
+        self.opened_incidents = set()
+        self.resolved_incidents = set()
+        self.review_incidents = set()
+        self.cleaning_delays_ms = []
+
+    def advance_to(self, ts_ms: int) -> None:
+        dt = max(0, ts_ms - self.last_ts_ms)
+        if dt > 0:
+            if self.state == TableState.OCCUPIED:
+                self.occupied_ms += dt
+            elif self.state == TableState.CLEAR:
+                self.clear_ms += dt
+            elif self.state == TableState.DIRTY:
+                self.dirty_ms += dt
+            else:
+                self.unknown_ms += dt
+        self.last_ts_ms = max(self.last_ts_ms, ts_ms)
+
+
+def compute_table_analytics(
+    camera_config: CameraConfig,
+    events: Sequence[TableEvent],
+    *,
+    window_start_ms: int = 0,
+    window_end_ms: int | None = None,
+    analytics_config: AnalyticsConfig | None = None,
+    run_id: str | None = None,
+) -> ShiftAnalyticsReport:
+    """Compute per-table utilization, visit stats, heatmap cells, and location flags."""
+    acfg = analytics_config or AnalyticsConfig()
+    sorted_events = sorted(events, key=lambda e: (e.ts_ms, e.table_id, e.event_id))
+
+    if window_end_ms is None:
+        window_end_ms = max((e.ts_ms for e in sorted_events), default=window_start_ms)
+    window_end_ms = max(window_end_ms, window_start_ms)
+    monitored_ms = max(0, window_end_ms - window_start_ms)
+
+    resolved_run_id = run_id or (sorted_events[0].run_id if sorted_events else "unknown_run")
+
+    trackers: dict[str, _TableTracker] = {
+        t.table_id: _TableTracker(cfg=t, state=TableState.UNKNOWN, last_ts_ms=window_start_ms)
+        for t in camera_config.tables
+    }
+
+    for ev in sorted_events:
+        if ev.table_id not in trackers:
+            continue
+        if ev.ts_ms < window_start_ms or ev.ts_ms > window_end_ms:
+            continue
+
+        # Advance all tables to ev.ts_ms so room-wide seating choice snapshots are synchronized
+        for tr in trackers.values():
+            tr.advance_to(ev.ts_ms)
+
+        tr = trackers[ev.table_id]
+
+        if ev.type == "table_state" and ev.state is not None:
+            prev_state = tr.state
+            new_state = ev.state
+
+            # Count comparable seating-choice opportunity when a clean table becomes occupied
+            if (
+                new_state == TableState.OCCUPIED
+                and prev_state == TableState.CLEAR
+                and not tr.cfg.excluded
+                and ev.reason not in {"initial_observation", "visibility_restored", "reoccupied_before_clearing"}
+            ):
+                same_size_clear = [
+                    other
+                    for other in trackers.values()
+                    if not other.cfg.excluded
+                    and other.cfg.seat_count == tr.cfg.seat_count
+                    and other.state == TableState.CLEAR
+                ]
+                if len(same_size_clear) >= 2:
+                    k = len(same_size_clear)
+                    for cand in same_size_clear:
+                        cand.choice_opportunities += 1
+                        cand.expected_selections_sum += 1.0 / k
+                    tr.choice_selected += 1
+
+            # Visit lifecycle tracking (only complete, uninterrupted visits count)
+            if new_state == TableState.OCCUPIED:
+                if prev_state in {TableState.CLEAR, TableState.DIRTY}:
+                    tr.active_visit_start_ms = ev.ts_ms
+                    tr.visit_interrupted = False
+                elif prev_state == TableState.UNKNOWN and tr.active_visit_start_ms is None:
+                    # Cut off at start of recording -> incomplete
+                    tr.active_visit_start_ms = None
+                    tr.visit_interrupted = True
+            elif prev_state == TableState.OCCUPIED:
+                if new_state in {TableState.CLEAR, TableState.DIRTY}:
+                    if tr.active_visit_start_ms is not None and not tr.visit_interrupted:
+                        dur = ev.ts_ms - tr.active_visit_start_ms
+                        if dur > 0:
+                            tr.complete_visit_durations_ms.append(dur)
+                    tr.active_visit_start_ms = None
+                    tr.visit_interrupted = False
+                elif new_state == TableState.UNKNOWN:
+                    # Mark visit as interrupted by unknown gap
+                    tr.visit_interrupted = True
+
+            tr.state = new_state
+
+        elif ev.type == "cleaning_opened" and ev.incident_id:
+            tr.opened_incidents.add(ev.incident_id)
+        elif ev.type == "cleaning_resolved" and ev.incident_id:
+            tr.resolved_incidents.add(ev.incident_id)
+            if ev.duration_ms is not None and ev.duration_ms >= 0:
+                tr.cleaning_delays_ms.append(ev.duration_ms)
+        elif ev.type == "review_needed" and ev.incident_id:
+            tr.review_incidents.add(ev.incident_id)
+
+    # Flush remaining duration up to window_end_ms
+    for tr in trackers.values():
+        tr.advance_to(window_end_ms)
+
+    # Precompute peer utilization per seat_count for comparable location checks
+    util_by_table: dict[str, float] = {}
+    for tid, tr in trackers.items():
+        obs_ms = tr.occupied_ms + tr.clear_ms + tr.dirty_ms
+        util_by_table[tid] = (tr.occupied_ms / obs_ms) if obs_ms > 0 else 0.0
+
+    peer_utils_by_seats: dict[int, list[tuple[str, float]]] = {}
+    for tid, tr in trackers.items():
+        obs_ms = tr.occupied_ms + tr.clear_ms + tr.dirty_ms
+        if not tr.cfg.excluded and obs_ms > 0:
+            peer_utils_by_seats.setdefault(tr.cfg.seat_count, []).append((tid, util_by_table[tid]))
+
+    table_summaries: list[TableAnalyticsSummary] = []
+    heatmap_cells: list[HeatmapTableCell] = []
+    flagged_ids: list[str] = []
+    observing_ids: list[str] = []
+
+    for tcfg in camera_config.tables:
+        tr = trackers[tcfg.table_id]
+        obs_ms = tr.occupied_ms + tr.clear_ms + tr.dirty_ms
+        total_ms = obs_ms + tr.unknown_ms
+
+        occ_util = (tr.occupied_ms / obs_ms) if obs_ms > 0 else 0.0
+        clear_share = (tr.clear_ms / obs_ms) if obs_ms > 0 else 0.0
+        dirty_share = (tr.dirty_ms / obs_ms) if obs_ms > 0 else 0.0
+        unk_share = (tr.unknown_ms / total_ms) if total_ms > 0 else 0.0
+
+        avg_visit_ms = (
+            int(round(sum(tr.complete_visit_durations_ms) / len(tr.complete_visit_durations_ms)))
+            if tr.complete_visit_durations_ms
+            else None
+        )
+        med_delay_ms = (
+            int(round(median(tr.cleaning_delays_ms))) if tr.cleaning_delays_ms else None
+        )
+
+        sel_rate = (
+            (tr.choice_selected / tr.choice_opportunities)
+            if tr.choice_opportunities > 0
+            else None
+        )
+        exp_rate = (
+            (tr.expected_selections_sum / tr.choice_opportunities)
+            if tr.choice_opportunities > 0
+            else None
+        )
+
+        # Peer occupancy comparison among other tables of the same seat_count
+        other_peers = [
+            u for peer_id, u in peer_utils_by_seats.get(tcfg.seat_count, [])
+            if peer_id != tcfg.table_id
+        ]
+        peer_mean_util = (sum(other_peers) / len(other_peers)) if other_peers else None
+
+        loc_status, loc_note = _evaluate_location_status(
+            tr=tr,
+            obs_ms=obs_ms,
+            occ_util=occ_util,
+            clear_share=clear_share,
+            dirty_share=dirty_share,
+            sel_rate=sel_rate,
+            exp_rate=exp_rate,
+            peer_mean_util=peer_mean_util,
+            acfg=acfg,
+        )
+
+        if loc_status == "flag_for_location_inspection":
+            flagged_ids.append(tcfg.table_id)
+        elif loc_status == "observing_clean_idle":
+            observing_ids.append(tcfg.table_id)
+
+        unresolved = len(tr.opened_incidents - tr.resolved_incidents - tr.review_incidents)
+
+        summary = TableAnalyticsSummary(
+            table_id=tcfg.table_id,
+            zone=tcfg.zone,
+            seat_count=tcfg.seat_count,
+            excluded=tcfg.excluded,
+            current_state=tr.state.value,
+            occupied_ms=tr.occupied_ms,
+            available_idle_ms=tr.clear_ms,
+            uncleared_ms=tr.dirty_ms,
+            unknown_ms=tr.unknown_ms,
+            observed_open_ms=obs_ms,
+            occupied_minutes=round(tr.occupied_ms / 60000.0, 2),
+            available_idle_minutes=round(tr.clear_ms / 60000.0, 2),
+            uncleared_minutes=round(tr.dirty_ms / 60000.0, 2),
+            unknown_minutes=round(tr.unknown_ms / 60000.0, 2),
+            observed_open_minutes=round(obs_ms / 60000.0, 2),
+            occupancy_utilization=round(occ_util, 4),
+            available_idle_share=round(clear_share, 4),
+            uncleared_share=round(dirty_share, 4),
+            unknown_share=round(unk_share, 4),
+            turnover_count=len(tr.complete_visit_durations_ms),
+            avg_complete_visit_ms=avg_visit_ms,
+            avg_complete_visit_minutes=(
+                round(avg_visit_ms / 60000.0, 2) if avg_visit_ms is not None else None
+            ),
+            incidents_opened=len(tr.opened_incidents),
+            incidents_resolved=len(tr.resolved_incidents),
+            incidents_unresolved=unresolved,
+            review_needed_count=len(tr.review_incidents),
+            median_cleaning_delay_ms=med_delay_ms,
+            choice_opportunities=tr.choice_opportunities,
+            choice_selected=tr.choice_selected,
+            selection_rate=round(sel_rate, 4) if sel_rate is not None else None,
+            expected_random_rate=round(exp_rate, 4) if exp_rate is not None else None,
+            location_observation_status=loc_status,
+            location_observation_note=loc_note,
+        )
+        table_summaries.append(summary)
+
+        heatmap_cells.append(
+            HeatmapTableCell(
+                table_id=tcfg.table_id,
+                zone=tcfg.zone,
+                seat_count=tcfg.seat_count,
+                table_outline=tcfg.table_outline,
+                occupancy_utilization=summary.occupancy_utilization,
+                available_idle_share=summary.available_idle_share,
+                uncleared_share=summary.uncleared_share,
+                unknown_share=summary.unknown_share,
+                current_state=summary.current_state,
+                location_observation_status=loc_status,
+            )
+        )
+
+    notes = [
+        "Occupancy utilization excludes unknown intervals (occupied / observed_open).",
+        "Uncleared (dirty) time is reported separately so dirty delays are not misread as location avoidance.",
+        "Location inspection flags leave the root cause open (check glare, draught, noise, lighting, or access).",
+    ]
+
+    return ShiftAnalyticsReport(
+        run_id=resolved_run_id,
+        camera_id=camera_config.camera_id,
+        clip_id=camera_config.clip_id,
+        window_start_ms=window_start_ms,
+        window_end_ms=window_end_ms,
+        monitored_duration_ms=monitored_ms,
+        tables=table_summaries,
+        seating_heatmap=heatmap_cells,
+        flagged_for_location_inspection=flagged_ids,
+        observing_for_location_issues=observing_ids,
+        notes=notes,
+    )
+
+
+def _evaluate_location_status(
+    *,
+    tr: _TableTracker,
+    obs_ms: int,
+    occ_util: float,
+    clear_share: float,
+    dirty_share: float,
+    sel_rate: float | None,
+    exp_rate: float | None,
+    peer_mean_util: float | None,
+    acfg: AnalyticsConfig,
+) -> tuple[LocationStatus, str]:
+    if tr.cfg.excluded or obs_ms == 0:
+        return "insufficient_data", "Table excluded or no observable non-unknown intervals."
+
+    # Guardrail: if table spent substantial time dirty rather than clean, do not blame location
+    if dirty_share >= 0.30 and clear_share < acfg.min_clear_idle_share_for_flag:
+        return (
+            "normal",
+            f"Low utilization overlaps with {dirty_share * 100:.0f}% uncleared time; resolve clearing delays before judging location.",
+        )
+
+    # Criterion 1: Comparable same-size seating choices reached minimum sample size
+    if (
+        sel_rate is not None
+        and exp_rate is not None
+        and tr.choice_opportunities >= acfg.min_choice_opportunities
+    ):
+        if sel_rate <= exp_rate * acfg.underused_selection_ratio:
+            return (
+                "flag_for_location_inspection",
+                f"Chosen {tr.choice_selected}/{tr.choice_opportunities} times ({sel_rate * 100:.0f}% vs {exp_rate * 100:.0f}% expected among same-size clean tables). Inspect location (cause open).",
+            )
+        return (
+            "normal",
+            f"Chosen {tr.choice_selected}/{tr.choice_opportunities} times ({sel_rate * 100:.0f}% vs {exp_rate * 100:.0f}% expected).",
+        )
+
+    # Criterion 2: Long clean-idle disparity vs actively used same-size peers
+    if (
+        peer_mean_util is not None
+        and peer_mean_util >= acfg.min_peer_utilization_for_flag
+        and clear_share >= acfg.min_clear_idle_share_for_flag
+        and occ_util <= peer_mean_util * acfg.idle_disparity_ratio
+    ):
+        if obs_ms >= acfg.min_observed_ms_for_idle_flag:
+            return (
+                "flag_for_location_inspection",
+                f"Occupied {occ_util * 100:.0f}% vs {peer_mean_util * 100:.0f}% for other {tr.cfg.seat_count}-seat tables while clean {clear_share * 100:.0f}% of observed time. Inspect location (cause open).",
+            )
+        return (
+            "observing_clean_idle",
+            f"Observing clean table for potential location issue: {occ_util * 100:.0f}% occupied vs {peer_mean_util * 100:.0f}% same-size peer mean ({tr.choice_opportunities}/{acfg.min_choice_opportunities} choice opportunities collected).",
+        )
+
+    # Criterion 3: Early warning while a clean table is repeatedly bypassed (< min opportunities)
+    if (
+        sel_rate is not None
+        and exp_rate is not None
+        and tr.choice_opportunities >= 2
+        and sel_rate <= exp_rate * acfg.underused_selection_ratio
+    ):
+        return (
+            "observing_clean_idle",
+            f"Observing for location issues: chosen {tr.choice_selected}/{tr.choice_opportunities} times (need {acfg.min_choice_opportunities} opportunities to confirm).",
+        )
+
+    if tr.state == TableState.CLEAR and clear_share >= acfg.min_clear_idle_share_for_flag and occ_util < 0.15:
+        return (
+            "observing_clean_idle",
+            f"Clean and idle {clear_share * 100:.0f}% of observed time; collecting comparable observations before flagging.",
+        )
+
+    return "normal", "Utilization within normal range or awaiting comparable peers."
+
+
+def render_seating_heatmap_png(
+    report: ShiftAnalyticsReport,
+    out_path: str | Path,
+    *,
+    background_frame: np.ndarray | None = None,
+    width: int = 1280,
+    height: int = 720,
+) -> Path:
+    """Render a color-coded floor seating utilization heatmap with location flags."""
+    if background_frame is not None and background_frame.size > 0:
+        canvas = background_frame.copy()
+        height, width = canvas.shape[:2]
+    else:
+        canvas = np.full((height, width, 3), 26, dtype=np.uint8)
+
+    overlay = canvas.copy()
+    for cell in report.seating_heatmap:
+        pts = denormalize_polygon(cell.table_outline, width, height)
+        util = max(0.0, min(1.0, cell.occupancy_utilization))
+        # Blue/cool = low utilization, Green/warm = medium, Orange/Red = high utilization
+        if cell.location_observation_status == "flag_for_location_inspection":
+            fill_bgr = (210, 120, 40)  # strong blue-teal highlight for underused clean table
+            border_bgr = (255, 220, 0)
+        elif cell.location_observation_status == "observing_clean_idle":
+            fill_bgr = (180, 150, 70)
+            border_bgr = (255, 255, 120)
+        else:
+            r = int(round(40 + 200 * util))
+            g = int(round(190 - 90 * abs(util - 0.5) * 2))
+            b = int(round(200 * (1.0 - util)))
+            fill_bgr = (b, g, r)
+            border_bgr = (240, 240, 240)
+
+        cv2.fillPoly(overlay, [pts], fill_bgr)
+        cv2.polylines(canvas, [pts], True, border_bgr, 2)
+
+    cv2.addWeighted(overlay, 0.45, canvas, 0.55, 0, canvas)
+
+    for cell in report.seating_heatmap:
+        pts = denormalize_polygon(cell.table_outline, width, height)
+        cx = int(np.mean(pts[:, 0]))
+        cy = int(np.mean(pts[:, 1]))
+        line1 = f"{cell.table_id} ({cell.seat_count}s): {cell.occupancy_utilization * 100:.0f}% occ"
+        line2 = f"clean {cell.available_idle_share * 100:.0f}% | dirty {cell.uncleared_share * 100:.0f}%"
+        badge = ""
+        if cell.location_observation_status == "flag_for_location_inspection":
+            badge = "INSPECT LOCATION"
+        elif cell.location_observation_status == "observing_clean_idle":
+            badge = "OBSERVING (CLEAN)"
+
+        x0 = max(8, cx - 75)
+        cv2.putText(canvas, line1, (x0, max(20, cy - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 255, 255), 2)
+        cv2.putText(canvas, line2, (x0, min(height - 24, cy + 12)), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (230, 230, 230), 1)
+        if badge:
+            cv2.putText(canvas, badge, (x0, min(height - 6, cy + 30)), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 255, 255), 2)
+
+    # Header bar
+    header = (
+        f"Seating Utilization Heatmap | {report.camera_id} ({report.run_id}) | "
+        f"Flagged: {report.flagged_for_location_inspection or 'none'} | "
+        f"Observing: {report.observing_for_location_issues or 'none'}"
+    )
+    cv2.rectangle(canvas, (0, 0), (width, 34), (15, 15, 15), -1)
+    cv2.putText(canvas, header, (12, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out), canvas)
+    return out
+
+
+def write_analytics_report(report: ShiftAnalyticsReport, out_path: str | Path) -> Path:
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return out

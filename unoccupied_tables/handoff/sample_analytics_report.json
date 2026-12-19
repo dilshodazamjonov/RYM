@@ -1,0 +1,213 @@
+{
+  "run_id": "demo1",
+  "camera_id": "hall",
+  "clip_id": "sample_cafe_hall",
+  "window_start_ms": 0,
+  "window_end_ms": 140000,
+  "monitored_duration_ms": 140000,
+  "tables": [
+    {
+      "table_id": "T01",
+      "zone": "window",
+      "seat_count": 4,
+      "excluded": false,
+      "current_state": "clear",
+      "occupied_ms": 81000,
+      "available_idle_ms": 57000,
+      "uncleared_ms": 0,
+      "unknown_ms": 2000,
+      "observed_open_ms": 138000,
+      "occupied_minutes": 1.35,
+      "available_idle_minutes": 0.95,
+      "uncleared_minutes": 0.0,
+      "unknown_minutes": 0.03,
+      "observed_open_minutes": 2.3,
+      "occupancy_utilization": 0.587,
+      "available_idle_share": 0.413,
+      "uncleared_share": 0.0,
+      "unknown_share": 0.0143,
+      "turnover_count": 1,
+      "avg_complete_visit_ms": 81000,
+      "avg_complete_visit_minutes": 1.35,
+      "incidents_opened": 0,
+      "incidents_resolved": 0,
+      "incidents_unresolved": 0,
+      "review_needed_count": 0,
+      "median_cleaning_delay_ms": null,
+      "choice_opportunities": 0,
+      "choice_selected": 0,
+      "selection_rate": null,
+      "expected_random_rate": null,
+      "location_observation_status": "normal",
+      "location_observation_note": "Utilization within normal range or awaiting comparable peers."
+    },
+    {
+      "table_id": "T02",
+      "zone": "center",
+      "seat_count": 2,
+      "excluded": false,
+      "current_state": "clear",
+      "occupied_ms": 0,
+      "available_idle_ms": 130000,
+      "uncleared_ms": 0,
+      "unknown_ms": 10000,
+      "observed_open_ms": 130000,
+      "occupied_minutes": 0.0,
+      "available_idle_minutes": 2.17,
+      "uncleared_minutes": 0.0,
+      "unknown_minutes": 0.17,
+      "observed_open_minutes": 2.17,
+      "occupancy_utilization": 0.0,
+      "available_idle_share": 1.0,
+      "uncleared_share": 0.0,
+      "unknown_share": 0.0714,
+      "turnover_count": 0,
+      "avg_complete_visit_ms": null,
+      "avg_complete_visit_minutes": null,
+      "incidents_opened": 0,
+      "incidents_resolved": 0,
+      "incidents_unresolved": 0,
+      "review_needed_count": 0,
+      "median_cleaning_delay_ms": null,
+      "choice_opportunities": 0,
+      "choice_selected": 0,
+      "selection_rate": null,
+      "expected_random_rate": null,
+      "location_observation_status": "observing_clean_idle",
+      "location_observation_note": "Clean and idle 100% of observed time; collecting comparable observations before flagging."
+    },
+    {
+      "table_id": "T04",
+      "zone": "window",
+      "seat_count": 4,
+      "excluded": false,
+      "current_state": "clear",
+      "occupied_ms": 29000,
+      "available_idle_ms": 21000,
+      "uncleared_ms": 88000,
+      "unknown_ms": 2000,
+      "observed_open_ms": 138000,
+      "occupied_minutes": 0.48,
+      "available_idle_minutes": 0.35,
+      "uncleared_minutes": 1.47,
+      "unknown_minutes": 0.03,
+      "observed_open_minutes": 2.3,
+      "occupancy_utilization": 0.2101,
+      "available_idle_share": 0.1522,
+      "uncleared_share": 0.6377,
+      "unknown_share": 0.0143,
+      "turnover_count": 0,
+      "avg_complete_visit_ms": null,
+      "avg_complete_visit_minutes": null,
+      "incidents_opened": 1,
+      "incidents_resolved": 1,
+      "incidents_unresolved": 0,
+      "review_needed_count": 0,
+      "median_cleaning_delay_ms": 98000,
+      "choice_opportunities": 0,
+      "choice_selected": 0,
+      "selection_rate": null,
+      "expected_random_rate": null,
+      "location_observation_status": "normal",
+      "location_observation_note": "Low utilization overlaps with 64% uncleared time; resolve clearing delays before judging location."
+    }
+  ],
+  "seating_heatmap": [
+    {
+      "table_id": "T01",
+      "zone": "window",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.1,
+          0.48
+        ],
+        [
+          0.28,
+          0.48
+        ],
+        [
+          0.3,
+          0.64
+        ],
+        [
+          0.08,
+          0.64
+        ]
+      ],
+      "occupancy_utilization": 0.587,
+      "available_idle_share": 0.413,
+      "uncleared_share": 0.0,
+      "unknown_share": 0.0143,
+      "current_state": "clear",
+      "location_observation_status": "normal"
+    },
+    {
+      "table_id": "T02",
+      "zone": "center",
+      "seat_count": 2,
+      "table_outline": [
+        [
+          0.44,
+          0.46
+        ],
+        [
+          0.58,
+          0.46
+        ],
+        [
+          0.59,
+          0.6
+        ],
+        [
+          0.43,
+          0.6
+        ]
+      ],
+      "occupancy_utilization": 0.0,
+      "available_idle_share": 1.0,
+      "uncleared_share": 0.0,
+      "unknown_share": 0.0714,
+      "current_state": "clear",
+      "location_observation_status": "observing_clean_idle"
+    },
+    {
+      "table_id": "T04",
+      "zone": "window",
+      "seat_count": 4,
+      "table_outline": [
+        [
+          0.72,
+          0.48
+        ],
+        [
+          0.9,
+          0.48
+        ],
+        [
+          0.92,
+          0.65
+        ],
+        [
+          0.7,
+          0.65
+        ]
+      ],
+      "occupancy_utilization": 0.2101,
+      "available_idle_share": 0.1522,
+      "uncleared_share": 0.6377,
+      "unknown_share": 0.0143,
+      "current_state": "clear",
+      "location_observation_status": "normal"
+    }
+  ],
+  "flagged_for_location_inspection": [],
+  "observing_for_location_issues": [
+    "T02"
+  ],
+  "notes": [
+    "Occupancy utilization excludes unknown intervals (occupied / observed_open).",
+    "Uncleared (dirty) time is reported separately so dirty delays are not misread as location avoidance.",
+    "Location inspection flags leave the root cause open (check glare, draught, noise, lighting, or access)."
+  ]
+}

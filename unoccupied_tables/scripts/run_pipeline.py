@@ -10,6 +10,12 @@ from pathlib import Path
 import cv2
 from dotenv import load_dotenv
 
+from delever_vision.analytics import (
+    AnalyticsConfig,
+    compute_table_analytics,
+    render_seating_heatmap_png,
+    write_analytics_report,
+)
 from delever_vision.config import CameraConfig
 from delever_vision.detector import (
     CleanTableModelDetector,
@@ -98,6 +104,24 @@ def main() -> None:
         help="TabletopChangeScorer threshold (0..1) when reference frame is supplied",
     )
     parser.add_argument("--out-events", type=Path, required=True, help="Output JSONL path")
+    parser.add_argument(
+        "--out-analytics",
+        type=Path,
+        default=None,
+        help="Optional path to write per-table utilization & location-issue analytics JSON",
+    )
+    parser.add_argument(
+        "--out-heatmap",
+        type=Path,
+        default=None,
+        help="Optional path to render seating utilization heatmap PNG",
+    )
+    parser.add_argument(
+        "--min-choice-opportunities",
+        type=int,
+        default=10,
+        help="Comparable choice opportunities needed to confirm a location inspection flag",
+    )
     parser.add_argument("--snapshots-dir", type=Path, default=None, help="Optional snapshot dir")
     parser.add_argument("--max-seconds", type=float, default=None, help="Optional clip duration cap")
     args = parser.parse_args()
@@ -128,7 +152,7 @@ def main() -> None:
             weights=table_weights if Path(table_weights).exists() else None
         )
 
-    _, stats = run_video_pipeline(
+    events, stats = run_video_pipeline(
         video_path=video_path,
         camera_config=cam_cfg,
         detector=detector,
@@ -137,7 +161,35 @@ def main() -> None:
         snapshots_dir=args.snapshots_dir,
         max_seconds=args.max_seconds,
     )
-    print(json.dumps(asdict(stats), indent=2))
+    output_summary: dict[str, object] = {"pipeline": asdict(stats)}
+
+    if args.out_analytics is not None or args.out_heatmap is not None:
+        acfg = AnalyticsConfig(min_choice_opportunities=args.min_choice_opportunities)
+        report = compute_table_analytics(
+            cam_cfg,
+            events,
+            window_start_ms=0,
+            window_end_ms=stats.video_duration_ms,
+            analytics_config=acfg,
+            run_id=args.run_id,
+        )
+        if args.out_analytics is not None:
+            write_analytics_report(report, args.out_analytics)
+        if args.out_heatmap is not None:
+            bg = None
+            cap = cv2.VideoCapture(str(video_path))
+            if cap.isOpened():
+                ok, frame = cap.read()
+                if ok:
+                    bg = frame
+                cap.release()
+            render_seating_heatmap_png(report, args.out_heatmap, background_frame=bg)
+        output_summary["location_flags"] = {
+            "flagged_for_location_inspection": report.flagged_for_location_inspection,
+            "observing_for_location_issues": report.observing_for_location_issues,
+        }
+
+    print(json.dumps(output_summary, indent=2))
 
 
 if __name__ == "__main__":
