@@ -72,6 +72,9 @@ def test_dedup_scene_split_and_freeze(tmp_path: Path) -> None:
     report = prepare_and_freeze_datasets({"clean_table_v4": ds_dir}, out_dir)
 
     assert report["near_duplicates_removed"] >= 2
+    assert report["splits"]["train"]["images"] > 0
+    assert report["splits"]["val"]["images"] > 0
+    assert report["splits"]["test"]["images"] > 0
     assert verify_frozen_test_manifest(out_dir) is True
 
     manifest = json.loads((out_dir / "frozen_test_manifest.json").read_text(encoding="utf-8"))

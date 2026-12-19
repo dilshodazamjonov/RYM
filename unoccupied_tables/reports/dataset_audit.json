@@ -1,0 +1,47 @@
+{
+  "raw_counts_by_dataset": {
+    "clean_table_v4": 857,
+    "restaurant_foh_v1": 535
+  },
+  "dropped_without_table_boxes": 1,
+  "near_duplicates_removed": 834,
+  "total_unique_images": 557,
+  "total_source_scenes": 11,
+  "ignored_non_table_classes": {
+    "restaurant_foh_v1:male_adult": 2683,
+    "restaurant_foh_v1:female_adult": 2360,
+    "restaurant_foh_v1:female_elderly": 104,
+    "restaurant_foh_v1:queue": 89,
+    "restaurant_foh_v1:MYR_banknotes": 12
+  },
+  "splits": {
+    "train": {
+      "images": 308,
+      "scenes": 7,
+      "boxes_by_class": {
+        "occupied": 1530,
+        "clear": 577,
+        "dirty": 60
+      }
+    },
+    "val": {
+      "images": 138,
+      "scenes": 2,
+      "boxes_by_class": {
+        "occupied": 213,
+        "clear": 76,
+        "dirty": 11
+      }
+    },
+    "test": {
+      "images": 111,
+      "scenes": 2,
+      "boxes_by_class": {
+        "clear": 112,
+        "occupied": 208,
+        "dirty": 27
+      }
+    }
+  },
+  "frozen_test_manifest": "data/prepared/frozen_test_manifest.json"
+}

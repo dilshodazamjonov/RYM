@@ -1,0 +1,143 @@
+{
+  "frozen_test_split": {
+    "coco_yolo11n": {
+      "images_evaluated": 111,
+      "tables_evaluated": 347,
+      "unknown_predictions": 0,
+      "unknown_rate": 0.0,
+      "macro_f1_including_missed": 0.2355,
+      "macro_f1_known_only": 0.2355,
+      "mean_infer_ms": 47.9,
+      "per_class": {
+        "occupied": {
+          "precision": 0.8462,
+          "recall": 0.1058,
+          "f1": 0.188,
+          "support": 208
+        },
+        "clear": {
+          "precision": 0.35,
+          "recall": 1.0,
+          "f1": 0.5185,
+          "support": 112
+        },
+        "dirty": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 27
+        }
+      },
+      "confusion_matrix_labels": [
+        "occupied",
+        "clear",
+        "dirty",
+        "unknown"
+      ],
+      "confusion_matrix": [
+        [
+          22,
+          185,
+          1,
+          0
+        ],
+        [
+          0,
+          112,
+          0,
+          0
+        ],
+        [
+          4,
+          23,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
+    }
+  },
+  "reserved_clips": {
+    "coco_yolo11n": [
+      {
+        "run_id": "baseline_coco_yolo11n_clip02_waiters_cleaning",
+        "camera_id": "cam_clip02",
+        "clip_id": "clip02_waiters_cleaning",
+        "detector_name": "coco_yolo11n",
+        "frames_processed": 45,
+        "video_duration_ms": 21120,
+        "wall_time_s": 5.474,
+        "effective_fps": 8.22,
+        "mean_infer_ms": 53.46,
+        "event_count": 2,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_coco_yolo11n_clip02_waiters_cleaning_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_coco_yolo11n_clip04_cafe_waitress_passing",
+        "camera_id": "cam_clip04",
+        "clip_id": "clip04_cafe_waitress_passing",
+        "detector_name": "coco_yolo11n",
+        "frames_processed": 32,
+        "video_duration_ms": 15500,
+        "wall_time_s": 9.358,
+        "effective_fps": 3.42,
+        "mean_infer_ms": 96.91,
+        "event_count": 3,
+        "unknown_ms_by_table": {
+          "T01": 2500,
+          "T02": 2500
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "clear"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_coco_yolo11n_clip04_cafe_waitress_passing_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_coco_yolo11n_clip07_couple_leaving_glasses",
+        "camera_id": "cam_clip07",
+        "clip_id": "clip07_couple_leaving_glasses",
+        "detector_name": "coco_yolo11n",
+        "frames_processed": 117,
+        "video_duration_ms": 55680,
+        "wall_time_s": 12.742,
+        "effective_fps": 9.18,
+        "mean_infer_ms": 53.89,
+        "event_count": 5,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400,
+          "T03": 2400
+        },
+        "final_state_by_table": {
+          "T01": "clear",
+          "T02": "clear",
+          "T03": "clear"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_coco_yolo11n_clip07_couple_leaving_glasses_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      }
+    ]
+  }
+}

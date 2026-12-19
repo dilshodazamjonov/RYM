@@ -28,6 +28,7 @@ import yaml
 from PIL import Image
 
 from delever_vision.detector import normalize_table_class_name
+from delever_vision.geometry import bbox_area, bbox_intersection_area
 
 
 UNIFIED_CLASSES = ["occupied", "clear", "dirty"]
@@ -80,8 +81,13 @@ def _extract_filename_scene_stem(filename: str) -> str:
     """Strip Roboflow .rf.<hash>, image extensions, and trailing frame numbers."""
     stem = re.sub(r"\.rf\.[0-9a-fA-F]+$", "", Path(filename).stem)
     stem = re.sub(r"_(jpg|jpeg|png|webp)$", "", stem, flags=re.IGNORECASE)
-    # Remove trailing frame/counter tokens like _frame_0012, -0045, _001, (2)
-    stem = re.sub(r"([_\-\s]+(frame|img|pic|shot|seq|vid)?[_\-\s]*\d+|\(\d+\))+$", "", stem, flags=re.IGNORECASE)
+    # Remove trailing frame/counter tokens like _frame_0012, _mp4-0000, -0045, _001, (2)
+    stem = re.sub(
+        r"([_\-\s]+(frame|img|pic|shot|seq|vid|mp4)?[_\-\s]*\d+|\(\d+\))+$",
+        "",
+        stem,
+        flags=re.IGNORECASE,
+    )
     stem = stem.strip("_- ").lower()
     return stem or "unnamed"
 
@@ -131,6 +137,82 @@ def download_roboflow_datasets(
     return downloaded
 
 
+def _resolve_raw_boxes_to_unified(
+    raw_boxes: list[tuple[str, float, float, float, float]],
+    dataset_name: str,
+    ignored_classes: Counter[str],
+) -> list[tuple[int, float, float, float, float]]:
+    """Map raw YOLO boxes to unified {0: occupied, 1: clear, 2: dirty}.
+
+    Handles dual-labeled schemas like Restaurant FOH V1 where outer boxes
+    (`occupied_table`, `unoccupied_table`) contain inner tabletop boxes
+    (`dirty_table`, `clean_table`) so occupied tables are never double-labeled.
+    """
+    raw_label_set = {lbl.strip().lower() for lbl, *_ in raw_boxes}
+    is_hierarchical = (
+        "unoccupied_table" in raw_label_set
+        and ("dirty_table" in raw_label_set or "clean_table" in raw_label_set)
+    ) or (
+        "occupied_table" in raw_label_set
+        and ("dirty_table" in raw_label_set or "clean_table" in raw_label_set)
+    )
+
+    if not is_hierarchical:
+        unified_boxes: list[tuple[int, float, float, float, float]] = []
+        for raw_name, cx, cy, bw, bh in raw_boxes:
+            unified = normalize_table_class_name(raw_name)
+            if unified is None:
+                ignored_classes[f"{dataset_name}:{raw_name}"] += 1
+                continue
+            unified_boxes.append((UNIFIED_NAME_TO_ID[unified], cx, cy, bw, bh))
+        return unified_boxes
+
+    # Hierarchical resolution (e.g. Restaurant FOH V1)
+    def to_xyxy(cx: float, cy: float, bw: float, bh: float) -> tuple[float, float, float, float]:
+        return (cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0)
+
+    outers: list[tuple[str, float, float, float, float, tuple[float, float, float, float]]] = []
+    inners: list[tuple[str, float, float, float, float, tuple[float, float, float, float]]] = []
+    for raw_name, cx, cy, bw, bh in raw_boxes:
+        key = raw_name.strip().lower()
+        xyxy = to_xyxy(cx, cy, bw, bh)
+        if key in {"occupied_table", "unoccupied_table"}:
+            outers.append((key, cx, cy, bw, bh, xyxy))
+        elif key in {"dirty_table", "clean_table"}:
+            inners.append((key, cx, cy, bw, bh, xyxy))
+        else:
+            ignored_classes[f"{dataset_name}:{raw_name}"] += 1
+
+    matched_inners: set[int] = set()
+    resolved: list[tuple[int, float, float, float, float]] = []
+
+    for o_key, cx, cy, bw, bh, o_xyxy in outers:
+        nested_dirty = False
+        for idx, (i_key, _, _, _, _, i_xyxy) in enumerate(inners):
+            inter = bbox_intersection_area(o_xyxy, i_xyxy)
+            min_area = max(1e-6, min(bbox_area(o_xyxy), bbox_area(i_xyxy)))
+            if inter / min_area >= 0.35:
+                matched_inners.add(idx)
+                if i_key == "dirty_table":
+                    nested_dirty = True
+
+        if o_key == "occupied_table":
+            resolved.append((UNIFIED_NAME_TO_ID["occupied"], cx, cy, bw, bh))
+        else:
+            # unoccupied_table: dirty if nested dirty_table is present, else clear
+            cid = UNIFIED_NAME_TO_ID["dirty"] if nested_dirty else UNIFIED_NAME_TO_ID["clear"]
+            resolved.append((cid, cx, cy, bw, bh))
+
+    # Any standalone clean_table/dirty_table not nested inside an outer box
+    for idx, (i_key, cx, cy, bw, bh, _) in enumerate(inners):
+        if idx in matched_inners:
+            continue
+        cid = UNIFIED_NAME_TO_ID["dirty"] if i_key == "dirty_table" else UNIFIED_NAME_TO_ID["clear"]
+        resolved.append((cid, cx, cy, bw, bh))
+
+    return resolved
+
+
 def _load_dataset_records(dataset_name: str, dataset_dir: Path) -> tuple[list[ImageRecord], Counter[str]]:
     """Load all images and remap table-state YOLO annotations to unified class IDs."""
     yaml_path = dataset_dir / "data.yaml"
@@ -157,7 +239,7 @@ def _load_dataset_records(dataset_name: str, dataset_dir: Path) -> tuple[list[Im
             if img_path.suffix.lower() not in IMAGE_EXTS:
                 continue
             lbl_path = lbl_dir / f"{img_path.stem}.txt"
-            boxes: list[tuple[int, float, float, float, float]] = []
+            raw_boxes: list[tuple[str, float, float, float, float]] = []
             if lbl_path.exists():
                 for line in lbl_path.read_text(encoding="utf-8").splitlines():
                     parts = line.strip().split()
@@ -165,12 +247,10 @@ def _load_dataset_records(dataset_name: str, dataset_dir: Path) -> tuple[list[Im
                         continue
                     raw_id = int(float(parts[0]))
                     raw_name = id_to_raw.get(raw_id, str(raw_id))
-                    unified = normalize_table_class_name(raw_name)
-                    if unified is None:
-                        ignored_classes[f"{dataset_name}:{raw_name}"] += 1
-                        continue
                     cx, cy, bw, bh = (float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]))
-                    boxes.append((UNIFIED_NAME_TO_ID[unified], cx, cy, bw, bh))
+                    raw_boxes.append((raw_name, cx, cy, bw, bh))
+
+            boxes = _resolve_raw_boxes_to_unified(raw_boxes, dataset_name, ignored_classes)
 
             img_bgr = cv2.imread(str(img_path))
             if img_bgr is None:
@@ -197,11 +277,16 @@ def _load_dataset_records(dataset_name: str, dataset_dir: Path) -> tuple[list[Im
 
 def remove_near_duplicates(
     records: list[ImageRecord],
-    phash_max_dist: int = 4,
-    combo_phash_dist: int = 6,
-    combo_dhash_dist: int = 4,
+    phash_max_dist: int = 2,
+    combo_phash_dist: int = 4,
+    combo_dhash_dist: int = 2,
 ) -> tuple[list[ImageRecord], list[dict[str, Any]]]:
-    """Remove exact and near-duplicate images across all datasets and splits."""
+    """Remove exact and near-duplicate images across all datasets and splits.
+
+    On fixed CCTV cameras, static backgrounds dominate full-frame perceptual hashes,
+    so non-exact near-duplicates are only dropped if both hashes are very close and
+    their table class composition is identical (preserving rare dirty-state frames).
+    """
     # Prefer images with more table boxes, then higher resolution, then deterministic sha256
     ordered = sorted(
         records,
@@ -209,10 +294,12 @@ def remove_near_duplicates(
     )
 
     kept: list[ImageRecord] = []
+    kept_cls_sigs: list[tuple[tuple[int, int], ...]] = []
     dropped: list[dict[str, Any]] = []
     seen_sha: dict[str, ImageRecord] = {}
 
     for rec in ordered:
+        cls_sig = tuple(sorted(Counter(b[0] for b in rec.boxes).items()))
         if rec.sha256 in seen_sha:
             canon = seen_sha[rec.sha256]
             dropped.append(
@@ -229,20 +316,29 @@ def remove_near_duplicates(
         matched_canon: ImageRecord | None = None
         matched_p = 999
         matched_d = 999
-        for canon in kept:
+        for canon, canon_sig in zip(kept, kept_cls_sigs):
             p_dist = int(rec.phash - canon.phash)
-            if p_dist <= phash_max_dist:
+            if p_dist > combo_phash_dist:
+                continue
+            d_dist = int(rec.dhash - canon.dhash)
+            # Identical hash (0, 0) is always a duplicate; near-dups require matching class counts
+            if p_dist == 0 and d_dist == 0:
                 matched_canon = canon
                 matched_p = p_dist
-                matched_d = int(rec.dhash - canon.dhash)
+                matched_d = d_dist
                 break
-            if p_dist <= combo_phash_dist:
-                d_dist = int(rec.dhash - canon.dhash)
-                if d_dist <= combo_dhash_dist:
-                    matched_canon = canon
-                    matched_p = p_dist
-                    matched_d = d_dist
-                    break
+            if cls_sig != canon_sig:
+                continue
+            if p_dist <= phash_max_dist and d_dist <= 4:
+                matched_canon = canon
+                matched_p = p_dist
+                matched_d = d_dist
+                break
+            if p_dist <= combo_phash_dist and d_dist <= combo_dhash_dist:
+                matched_canon = canon
+                matched_p = p_dist
+                matched_d = d_dist
+                break
 
         if matched_canon is not None:
             dropped.append(
@@ -256,6 +352,7 @@ def remove_near_duplicates(
             )
         else:
             kept.append(rec)
+            kept_cls_sigs.append(cls_sig)
             seen_sha[rec.sha256] = rec
 
     return kept, dropped
@@ -330,61 +427,64 @@ def assign_source_scenes(
 
 def split_scenes_stratified(
     scenes: dict[str, list[ImageRecord]],
-    train_ratio: float = 0.70,
-    val_ratio: float = 0.15,
-    test_ratio: float = 0.15,
+    train_ratio: float = 0.68,
+    val_ratio: float = 0.16,
+    test_ratio: float = 0.16,
 ) -> dict[str, list[ImageRecord]]:
-    """Assign whole scene groups to train/val/test without scene leakage."""
-    total_images = sum(len(v) for v in scenes.values())
-    targets = {
-        "train": total_images * train_ratio,
-        "val": total_images * val_ratio,
-        "test": total_images * test_ratio,
-    }
+    """Assign whole scene groups to train/val/test without scene leakage.
 
-    split_records: dict[str, list[ImageRecord]] = {"train": [], "val": [], "test": []}
-    split_counts: dict[str, int] = {"train": 0, "val": 0, "test": 0}
-    split_class_counts: dict[str, Counter[int]] = {
-        "train": Counter(),
-        "val": Counter(),
-        "test": Counter(),
-    }
-
-    # Sort largest scenes first (deterministic tie-break by scene_id) for balanced bin packing
-    ordered_scenes = sorted(scenes.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-
-    total_class_counts: Counter[int] = Counter()
-    for items in scenes.values():
-        for rec in items:
-            for box in rec.boxes:
-                total_class_counts[box[0]] += 1
-
+    Splits independently per source dataset so every dataset contributes unseen
+    source scenes to train, val, and the frozen test split with balanced classes.
+    """
     ratios = {"train": train_ratio, "val": val_ratio, "test": test_ratio}
+    split_records: dict[str, list[ImageRecord]] = {"train": [], "val": [], "test": []}
 
-    for _, items in ordered_scenes:
-        scene_cls = Counter(box[0] for rec in items for box in rec.boxes)
-        best_split = "train"
-        best_score = float("inf")
-        for sp in ("test", "val", "train"):
-            # Score balances total image share + per-class share deviation
-            new_img_share = (split_counts[sp] + len(items)) / max(1, total_images)
-            img_err = abs(new_img_share - ratios[sp])
-            cls_err = 0.0
-            for cid, total_c in total_class_counts.items():
-                if total_c == 0:
-                    continue
-                new_c_share = (split_class_counts[sp][cid] + scene_cls[cid]) / total_c
-                cls_err += abs(new_c_share - ratios[sp])
-            # Mild preference for filling test/val until they reach target
-            overfill_penalty = 0.5 if split_counts[sp] >= targets[sp] and targets[sp] > 0 else 0.0
-            score = img_err * 2.0 + cls_err + overfill_penalty
-            if score < best_score:
-                best_score = score
-                best_split = sp
+    scenes_by_dataset: dict[str, list[tuple[str, list[ImageRecord]]]] = defaultdict(list)
+    for sid, items in scenes.items():
+        scenes_by_dataset[items[0].dataset].append((sid, items))
 
-        split_records[best_split].extend(items)
-        split_counts[best_split] += len(items)
-        split_class_counts[best_split].update(scene_cls)
+    for _, ds_scenes in sorted(scenes_by_dataset.items()):
+        total_images = max(1, sum(len(v) for _, v in ds_scenes))
+        split_counts: dict[str, int] = {"train": 0, "val": 0, "test": 0}
+        split_class_counts: dict[str, Counter[int]] = {
+            "train": Counter(),
+            "val": Counter(),
+            "test": Counter(),
+        }
+
+        total_class_counts: Counter[int] = Counter()
+        for _, items in ds_scenes:
+            for rec in items:
+                for box in rec.boxes:
+                    total_class_counts[box[0]] += 1
+
+        # Deterministic largest-first order within this dataset
+        ordered_scenes = sorted(ds_scenes, key=lambda kv: (-len(kv[1]), kv[0]))
+
+        for _, items in ordered_scenes:
+            scene_cls = Counter(box[0] for rec in items for box in rec.boxes)
+            best_split = "train"
+            best_priority = float("-inf")
+            for sp in ("train", "val", "test"):
+                cur_img_share = split_counts[sp] / total_images
+                img_deficit = (ratios[sp] - cur_img_share) / max(ratios[sp], 1e-6)
+                cls_bonus = 0.0
+                for cid, total_c in total_class_counts.items():
+                    if total_c == 0 or scene_cls[cid] == 0:
+                        continue
+                    cur_c_share = split_class_counts[sp][cid] / total_c
+                    cls_deficit = (ratios[sp] - cur_c_share) / max(ratios[sp], 1e-6)
+                    missing_boost = 0.35 if split_class_counts[sp][cid] == 0 else 0.0
+                    cls_bonus += 0.25 * cls_deficit + missing_boost
+
+                priority = img_deficit * 2.0 + cls_bonus
+                if priority > best_priority:
+                    best_priority = priority
+                    best_split = sp
+
+            split_records[best_split].extend(items)
+            split_counts[best_split] += len(items)
+            split_class_counts[best_split].update(scene_cls)
 
     return split_records
 
@@ -491,7 +591,7 @@ def prepare_and_freeze_datasets(
     assert val_scenes.isdisjoint(test_scenes)
 
     data_yaml = {
-        "path": str(output_dir.resolve().as_posix()),
+        "path": ".",
         "train": "train/images",
         "val": "val/images",
         "test": "test/images",

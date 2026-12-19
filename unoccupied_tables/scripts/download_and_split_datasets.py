@@ -39,8 +39,8 @@ def main() -> None:
     parser.add_argument(
         "--phash-threshold",
         type=int,
-        default=4,
-        help="Max pHash Hamming distance to treat two images as near-duplicates",
+        default=2,
+        help="Max pHash Hamming distance to treat two same-label images as near-duplicates",
     )
     parser.add_argument(
         "--force-unfreeze",
