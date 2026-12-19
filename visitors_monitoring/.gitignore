@@ -1,0 +1,75 @@
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# --- Local environment and secrets ------------------------------------------
+.env
+.env.*
+!.env.example
+
+# --- Local resources: keep directory placeholders, ignore contents ----------
+# The repository root .gitignore ignores every `data/` directory. The
+# negation below (a deeper .gitignore takes precedence) re-includes this
+# project's data/ directory so its .gitkeep placeholders can be tracked.
+!/data/
+/data/**
+!/data/**/
+!/data/**/.gitkeep
+
+/models/**
+!/models/**/
+!/models/**/.gitkeep
+
+/outputs/**
+!/outputs/**/
+!/outputs/**/.gitkeep
+
+# --- Model weights and training artifacts (anywhere) ------------------------
+*.pt
+*.pth
+*.onnx
+*.engine
+*.safetensors
+*.ckpt
+runs/
+wandb/
+
+# --- Footage and images (anywhere; synthetic test fixtures are JSON only) ---
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+
+# --- Generated output and local databases -----------------------------------
+*.log
+*.db
+*.sqlite
+*.sqlite3
+pgdata/
+
+# --- Frontend (Stage 6) ------------------------------------------------------
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# --- Editors and OS ----------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Lockfiles (uv.lock, package-lock.json, pnpm-lock.yaml) are intentionally tracked.

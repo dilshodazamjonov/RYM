@@ -1,0 +1,4 @@
+{"run_id":"fx2","event_id":"t_T04_2000_aaaaaaaaaa","ts_ms":2000,"camera_id":"hall","type":"table_state","table_id":"T04","state":"occupied","prev_state":"unknown"}
+
+{"run_id":"fx2","event_id":"c_T04_40000_bbbbbbbbbb","ts_ms":40000,"camera_id":"hall","type":"cleaning_opened","table_id":"T04","duration_ms":30000}
+{"run_id":"fx2","event_id":"t_T04_50000_cccccccccc","ts_ms":50000,"camera_id":"hall","type":"table_state","table_id":"T04","state":"clear","prev_state":"dirty"}

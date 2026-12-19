@@ -1,0 +1,122 @@
+[project]
+name = "delever-visitors"
+version = "0.1.0"
+description = "Delever Vision visitor intelligence, event contracts, backend and analytics (Dilshod's workstream)"
+readme = "README.md"
+authors = [{ name = "Dilshod A'zamjonov" }]
+# Resolution is deliberately limited to the confirmed 3.12 line (development
+# version pinned in .python-version). Widening it requires re-checking the
+# PyTorch / Ultralytics wheels for the RTX 4060 Windows machine.
+requires-python = ">=3.12,<3.13"
+
+# Core: event contracts, observation contracts and configuration.
+# This set must stay installable without GPU, database or vision packages.
+# Lower bounds are conservative minimums, not tested pins; `uv lock` decides
+# the concrete versions and the lockfile is the source of truth.
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.4",
+]
+
+[project.optional-dependencies]
+# Backend (Stage 2+): API, WebSockets, PostgreSQL. No GPU packages.
+# psycopg 3 is the PostgreSQL driver (SQLAlchemy URL scheme "postgresql+psycopg").
+# uvicorn[standard] provides the WebSocket implementation.
+backend = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+]
+# Vision (Stage 3+): inference worker only.
+# torch / torchvision are listed as direct dependencies on purpose so that a
+# CUDA wheel index can later be assigned through [tool.uv.sources]; uv only
+# applies sources to direct dependencies. No CUDA index is configured yet:
+# PyPI serves CPU-only torch wheels on Windows, so the RTX 4060 setup must be
+# verified and configured explicitly before Stage 3 (see README).
+# `lap` is required by Ultralytics' ByteTrack integration; declaring it here
+# prevents Ultralytics from attempting a runtime auto-install.
+vision = [
+    "torch",
+    "torchvision",
+    "ultralytics>=8.3",
+    "opencv-python>=4.10",
+    "numpy>=1.26",
+    "lap>=0.5.12",
+]
+# Analytics (Stage 5+): columnar aggregation, independent of detectors.
+analytics = [
+    "polars>=1.0",
+    "numpy>=1.26",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[build-system]
+# Same build backend constraint as the repository's existing uv-generated project.
+requires = ["uv_build>=0.12.11,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "delever_visitors"
+module-root = "src"
+
+# ----------------------------------------------------------------------------
+# Ruff
+# ----------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import sorting
+    "B",   # bugbear
+    "UP",  # pyupgrade
+    "SIM", # simplify
+    "N",   # naming
+    "PT",  # pytest style
+    "RUF", # ruff-specific
+    "BLE", # blind except
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["delever_visitors"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# ----------------------------------------------------------------------------
+# Mypy
+# ----------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ----------------------------------------------------------------------------
+# Pytest
+# ----------------------------------------------------------------------------
+[tool.pytest.ini_options]
+# The package is imported from the installed (editable) project; tests never
+# modify sys.path. importlib mode allows identical test basenames later.
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true

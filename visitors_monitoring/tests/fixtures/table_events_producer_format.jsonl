@@ -1,0 +1,7 @@
+{"run_id":"fx1","event_id":"t_T01_1000_aaaaaaaaaa","ts_ms":1000,"camera_id":"hall","type":"table_state","table_id":"T01","state":"occupied","prev_state":"unknown","confidence":0.92,"reason":"initial_observation"}
+{"run_id":"fx1","event_id":"t_T01_20000_bbbbbbbbbb","ts_ms":20000,"camera_id":"hall","type":"table_state","table_id":"T01","state":"dirty","prev_state":"occupied","confidence":0.88,"reason":"departure_with_items","snapshot_path":"snapshots/fx1_hall_T01_dirty.jpg"}
+{"run_id":"fx1","event_id":"c_T01_50000_cccccccccc","ts_ms":50000,"camera_id":"hall","type":"cleaning_opened","table_id":"T01","incident_id":"inc_T01_50000_dddddddd","duration_ms":30000,"confidence":0.88,"reason":"dirty_threshold_exceeded","snapshot_path":"snapshots/fx1_hall_T01_dirty.jpg"}
+
+{"run_id":"fx1","event_id":"c_T01_65000_eeeeeeeeee","ts_ms":65000,"camera_id":"hall","type":"cleaning_resolved","table_id":"T01","incident_id":"inc_T01_50000_dddddddd","duration_ms":40000,"reason":"sustained_clear_verified"}
+{"run_id":"fx1","event_id":"t_T01_65000_ffffffffff","ts_ms":65000,"camera_id":"hall","type":"table_state","table_id":"T01","state":"clear","prev_state":"dirty"}
+{"run_id":"fx1","event_id":"c_T02_90000_1111111111","ts_ms":90000,"camera_id":"hall","type":"review_needed","table_id":"T02","incident_id":"inc_T02_70000_22222222","duration_ms":35000,"confidence":0.75,"reason":"reoccupied_before_clearing"}
