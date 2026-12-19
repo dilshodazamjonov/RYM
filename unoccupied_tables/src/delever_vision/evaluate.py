@@ -26,6 +26,7 @@ from delever_vision.detector import (
     CleanTableModelDetector,
     CocoYoloTableDetector,
     DecoupledTableClassifierDetector,
+    HybridCctvTableDetector,
     TableCropClassifierDetector,
     crop_normalized_box,
 )
@@ -128,7 +129,10 @@ def evaluate_on_frozen_test_split(
             raw_dets: list[Any] = []
             if isinstance(det, (CocoYoloTableDetector, CleanTableModelDetector)):
                 raw_dets = det.run_raw_detections(frame)
-            elif not isinstance(det, (TableCropClassifierDetector, DecoupledTableClassifierDetector)):
+            elif not isinstance(
+                det,
+                (TableCropClassifierDetector, DecoupledTableClassifierDetector, HybridCctvTableDetector),
+            ):
                 raise TypeError(f"Unsupported detector type for image eval: {type(det)}")
 
             for line in lbl_path.read_text(encoding="utf-8").splitlines():
@@ -146,6 +150,10 @@ def evaluate_on_frozen_test_split(
                 elif isinstance(det, TableCropClassifierDetector):
                     crop = crop_normalized_box(frame, gt_box, context_pad=det.context_pad)
                     pred_cls, _, _ = det.classify_crop(crop)
+                elif isinstance(det, HybridCctvTableDetector):
+                    wide = crop_normalized_box(frame, gt_box, context_pad=det.occ_context_pad)
+                    tight = crop_normalized_box(frame, gt_box, context_pad=det.tabletop_context_pad)
+                    pred_cls, _, _ = det.classify_table_crops(wide, tight)
                 else:
                     wide = crop_normalized_box(frame, gt_box, context_pad=det.occ_context_pad)
                     tight = crop_normalized_box(frame, gt_box, context_pad=det.dirty_context_pad)

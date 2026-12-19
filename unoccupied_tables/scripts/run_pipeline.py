@@ -21,6 +21,7 @@ from delever_vision.detector import (
     CleanTableModelDetector,
     CocoYoloTableDetector,
     DecoupledTableClassifierDetector,
+    HybridCctvTableDetector,
     TableCropClassifierDetector,
 )
 from delever_vision.pipeline import run_video_pipeline
@@ -69,15 +70,21 @@ def main() -> None:
     parser.add_argument("--run-id", type=str, default="demo1", help="Deterministic run_id")
     parser.add_argument(
         "--backend",
-        choices=["coco", "clean_table", "crop_cls", "decoupled"],
-        default="crop_cls",
-        help="Detector backend (default: crop_cls)",
+        choices=["hybrid_cctv", "crop_cls", "coco", "clean_table", "decoupled"],
+        default="hybrid_cctv",
+        help="Detector backend (default: hybrid_cctv for live dirty alerts + batch analytics)",
     )
     parser.add_argument(
         "--weights",
         type=str,
         default=None,
-        help="YOLO weights path (or Stage-1 occupancy weights when --backend decoupled)",
+        help="Primary YOLO weights path (occupancy cls for hybrid_cctv/crop_cls)",
+    )
+    parser.add_argument(
+        "--tableware-weights",
+        type=str,
+        default="data/models/yolov8s-worldv2-tableware.pt",
+        help="Baked offline YOLO-World tableware weights for --backend hybrid_cctv",
     )
     parser.add_argument(
         "--dirty-weights",
@@ -138,7 +145,23 @@ def main() -> None:
         cam_cfg, video_path, args.reference_frame, args.reference_ts_ms, args.change_threshold
     )
 
-    if args.backend == "coco":
+    if args.backend == "hybrid_cctv":
+        occ_weights = args.weights or "weights/table_crop_yolo11s_cls.pt"
+        tw_path = Path(args.tableware_weights)
+        if tw_path.exists():
+            detector = HybridCctvTableDetector(
+                occ_cls_weights=occ_weights,
+                tableware_weights=tw_path,
+                change_scorer=change_scorer,
+            )
+        else:
+            print(
+                f"[WARN] {tw_path} not found locally; falling back to crop_cls ({occ_weights})."
+            )
+            detector = TableCropClassifierDetector(
+                weights=occ_weights, change_scorer=change_scorer
+            )
+    elif args.backend == "coco":
         coco_weights = args.weights or "data/models/yolo11n.pt"
         detector = CocoYoloTableDetector(weights=coco_weights, change_scorer=change_scorer)
     elif args.backend == "crop_cls":

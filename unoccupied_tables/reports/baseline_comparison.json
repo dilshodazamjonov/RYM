@@ -365,6 +365,67 @@
           0
         ]
       ]
+    },
+    "hybrid_table_crop_yolo11s_cls": {
+      "images_evaluated": 111,
+      "tables_evaluated": 347,
+      "unknown_predictions": 6,
+      "unknown_rate": 0.0173,
+      "macro_f1_including_missed": 0.6621,
+      "macro_f1_known_only": 0.6704,
+      "mean_infer_ms": 100.55,
+      "per_class": {
+        "occupied": {
+          "precision": 0.905,
+          "recall": 0.9615,
+          "f1": 0.9324,
+          "support": 208
+        },
+        "clear": {
+          "precision": 0.9167,
+          "recall": 0.8839,
+          "f1": 0.9,
+          "support": 112
+        },
+        "dirty": {
+          "precision": 0.25,
+          "recall": 0.1111,
+          "f1": 0.1538,
+          "support": 27
+        }
+      },
+      "confusion_matrix_labels": [
+        "occupied",
+        "clear",
+        "dirty",
+        "unknown"
+      ],
+      "confusion_matrix": [
+        [
+          200,
+          7,
+          1,
+          0
+        ],
+        [
+          0,
+          99,
+          8,
+          5
+        ],
+        [
+          21,
+          2,
+          3,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
     }
   },
   "reserved_clips": {
