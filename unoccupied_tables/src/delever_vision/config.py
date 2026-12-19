@@ -69,31 +69,31 @@ class TableConfig(BaseModel):
 class StateMachineConfig(BaseModel):
     """Hysteresis, minimum-duration, and occlusion/dropout thresholds (in ms)."""
 
-    # Entering / leaving occupied
+    # Entering / leaving occupied (tuned to resist passing & lingering waiters/browsers)
     occupied_enter_ms: int = Field(
-        default=5000,
+        default=12000,
         ge=500,
-        description="Minimum sustained seated presence to enter occupied (filters passing waiters)",
+        description="Minimum sustained seated presence to enter occupied (filters passing & pausing waiters)",
     )
     absence_grace_ms: int = Field(
-        default=15000,
+        default=25000,
         ge=1000,
-        description="Grace period before ending occupied (prevents brief absence split)",
+        description="Grace period before ending occupied (prevents short absences from splitting visits)",
     )
     reoccupy_dirty_confirm_ms: int = Field(
-        default=10000,
+        default=20000,
         ge=1000,
-        description="Sustained seated presence required to flag reoccupation of a dirty table",
+        description="Sustained seated presence to flag reoccupation of a dirty table (lets waiters clear/wipe safely)",
     )
 
     # Confirming dirty / clear transitions
     dirty_confirm_ms: int = Field(
-        default=3000,
+        default=4000,
         ge=500,
         description="Sustained visible items required to confirm dirty state",
     )
     clear_confirm_ms: int = Field(
-        default=5000,
+        default=6000,
         ge=500,
         description="Sustained visibly clear surface required to confirm clear and resolve incidents",
     )

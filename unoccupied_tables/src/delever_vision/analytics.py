@@ -38,6 +38,11 @@ LocationStatus = Literal[
 class AnalyticsConfig(BaseModel):
     """Thresholds for comparable underused-table / location-issue flagging."""
 
+    min_seating_visit_ms: int = Field(
+        default=60000,
+        ge=1000,
+        description="Minimum occupied duration (ms) to count as a real seating choice & visit (filters lingering waiters/passersby)",
+    )
     min_choice_opportunities: int = Field(
         default=10,
         ge=2,
@@ -102,6 +107,7 @@ class TableAnalyticsSummary(BaseModel):
 
     # Visit & turnover metrics (complete visits only)
     turnover_count: int
+    brief_interruptions_ignored: int = 0
     avg_complete_visit_ms: int | None = None
     avg_complete_visit_minutes: float | None = None
 
@@ -162,6 +168,8 @@ class _TableTracker:
     active_visit_start_ms: int | None = None
     visit_interrupted: bool = False
     complete_visit_durations_ms: list[int] = None  # type: ignore[assignment]
+    brief_interruptions_ignored: int = 0
+    pending_choice_candidates: list[str] | None = None
 
     # Choice opportunity tracking
     choice_opportunities: int = 0
@@ -220,6 +228,16 @@ def compute_table_analytics(
         for t in camera_config.tables
     }
 
+    def _commit_pending_choice(chosen_id: str, candidates: list[str] | None) -> None:
+        if not candidates or len(candidates) < 2:
+            return
+        k = len(candidates)
+        for cid in candidates:
+            if cid in trackers:
+                trackers[cid].choice_opportunities += 1
+                trackers[cid].expected_selections_sum += 1.0 / k
+        trackers[chosen_id].choice_selected += 1
+
     for ev in sorted_events:
         if ev.table_id not in trackers:
             continue
@@ -236,7 +254,9 @@ def compute_table_analytics(
             prev_state = tr.state
             new_state = ev.state
 
-            # Count comparable seating-choice opportunity when a clean table becomes occupied
+            # Capture pending seating-choice snapshot when a clean table becomes occupied.
+            # Only committed if the occupied episode lasts >= min_seating_visit_ms so
+            # lingering waiters or passersby never corrupt location-issue flagging.
             if (
                 new_state == TableState.OCCUPIED
                 and prev_state == TableState.CLEAR
@@ -244,20 +264,15 @@ def compute_table_analytics(
                 and ev.reason not in {"initial_observation", "visibility_restored", "reoccupied_before_clearing"}
             ):
                 same_size_clear = [
-                    other
+                    other.cfg.table_id
                     for other in trackers.values()
                     if not other.cfg.excluded
                     and other.cfg.seat_count == tr.cfg.seat_count
                     and other.state == TableState.CLEAR
                 ]
-                if len(same_size_clear) >= 2:
-                    k = len(same_size_clear)
-                    for cand in same_size_clear:
-                        cand.choice_opportunities += 1
-                        cand.expected_selections_sum += 1.0 / k
-                    tr.choice_selected += 1
+                tr.pending_choice_candidates = same_size_clear if len(same_size_clear) >= 2 else None
 
-            # Visit lifecycle tracking (only complete, uninterrupted visits count)
+            # Visit lifecycle tracking (only genuine, complete, uninterrupted visits count)
             if new_state == TableState.OCCUPIED:
                 if prev_state in {TableState.CLEAR, TableState.DIRTY}:
                     tr.active_visit_start_ms = ev.ts_ms
@@ -266,14 +281,21 @@ def compute_table_analytics(
                     # Cut off at start of recording -> incomplete
                     tr.active_visit_start_ms = None
                     tr.visit_interrupted = True
+                    tr.pending_choice_candidates = None
             elif prev_state == TableState.OCCUPIED:
                 if new_state in {TableState.CLEAR, TableState.DIRTY}:
-                    if tr.active_visit_start_ms is not None and not tr.visit_interrupted:
+                    if tr.active_visit_start_ms is not None:
                         dur = ev.ts_ms - tr.active_visit_start_ms
-                        if dur > 0:
-                            tr.complete_visit_durations_ms.append(dur)
+                        if dur >= acfg.min_seating_visit_ms:
+                            _commit_pending_choice(tr.cfg.table_id, tr.pending_choice_candidates)
+                            if not tr.visit_interrupted:
+                                tr.complete_visit_durations_ms.append(dur)
+                        else:
+                            # Short blip (lingering waiter / passerby) -> ignore for choices & turnovers
+                            tr.brief_interruptions_ignored += 1
                     tr.active_visit_start_ms = None
                     tr.visit_interrupted = False
+                    tr.pending_choice_candidates = None
                 elif new_state == TableState.UNKNOWN:
                     # Mark visit as interrupted by unknown gap
                     tr.visit_interrupted = True
@@ -289,9 +311,16 @@ def compute_table_analytics(
         elif ev.type == "review_needed" and ev.incident_id:
             tr.review_incidents.add(ev.incident_id)
 
-    # Flush remaining duration up to window_end_ms
+    # Flush remaining duration up to window_end_ms and commit still-active real visits' choices
     for tr in trackers.values():
         tr.advance_to(window_end_ms)
+        if (
+            tr.state == TableState.OCCUPIED
+            and tr.active_visit_start_ms is not None
+            and (window_end_ms - tr.active_visit_start_ms) >= acfg.min_seating_visit_ms
+        ):
+            _commit_pending_choice(tr.cfg.table_id, tr.pending_choice_candidates)
+            tr.pending_choice_candidates = None
 
     # Precompute peer utilization per seat_count for comparable location checks
     util_by_table: dict[str, float] = {}
@@ -387,6 +416,7 @@ def compute_table_analytics(
             uncleared_share=round(dirty_share, 4),
             unknown_share=round(unk_share, 4),
             turnover_count=len(tr.complete_visit_durations_ms),
+            brief_interruptions_ignored=tr.brief_interruptions_ignored,
             avg_complete_visit_ms=avg_visit_ms,
             avg_complete_visit_minutes=(
                 round(avg_visit_ms / 60000.0, 2) if avg_visit_ms is not None else None

@@ -102,7 +102,9 @@ def test_clean_unselected_table_gets_flagged_while_dirty_table_does_not(tmp_path
         events,
         window_start_ms=0,
         window_end_ms=1_200_000,
-        analytics_config=AnalyticsConfig(min_choice_opportunities=10),
+        analytics_config=AnalyticsConfig(
+            min_seating_visit_ms=30_000, min_choice_opportunities=10
+        ),
     )
 
     by_id = {t.table_id: t for t in report.tables}
@@ -158,7 +160,9 @@ def test_observing_status_before_min_opportunities_and_unknown_excluded() -> Non
         events,
         window_start_ms=0,
         window_end_ms=200_000,
-        analytics_config=AnalyticsConfig(min_choice_opportunities=10),
+        analytics_config=AnalyticsConfig(
+            min_seating_visit_ms=25_000, min_choice_opportunities=10
+        ),
     )
     by_id = {t.table_id: t for t in report.tables}
 
@@ -175,3 +179,48 @@ def test_observing_status_before_min_opportunities_and_unknown_excluded() -> Non
     assert by_id["T03"].location_observation_status == "observing_clean_idle"
     assert "T03" in report.observing_for_location_issues
     assert "T03" not in report.flagged_for_location_inspection
+
+
+def test_lingering_waiters_and_passersby_do_not_corrupt_location_flagging() -> None:
+    """Waiters/passersby pausing at an unpopular clean table for 15-25s (<60s min visit)
+    must be ignored so they neither fake-select the table nor suppress its location flag."""
+    cfg = _make_room_config()
+    events: list[TableEvent] = [
+        _ev("T01", 0, TableState.CLEAR, reason="initial_observation"),
+        _ev("T02", 0, TableState.CLEAR, reason="initial_observation"),
+        _ev("T03", 0, TableState.CLEAR, reason="initial_observation"),
+        _ev("T04", 0, TableState.CLEAR, reason="initial_observation"),
+    ]
+
+    # 10 real 2-minute visits on T01/T02 while T03 stays clean
+    for i in range(10):
+        t_sit = (i + 1) * 300_000
+        t_leave = t_sit + 120_000
+        chosen = "T01" if i % 2 == 0 else "T02"
+        events.append(_ev(chosen, t_sit, TableState.OCCUPIED, reason="guests_seated"))
+        events.append(_ev(chosen, t_leave, TableState.CLEAR, reason="departure_clear"))
+
+    # Inject 5 brief 20-second waiter/passerby interruptions right on T03 (between real visits)
+    for j in range(5):
+        t_blip = (j + 1) * 300_000 + 160_000
+        events.append(_ev("T03", t_blip, TableState.OCCUPIED, reason="guests_seated"))
+        events.append(_ev("T03", t_blip + 20_000, TableState.CLEAR, reason="departure_clear"))
+
+    report = compute_table_analytics(
+        cfg,
+        events,
+        window_start_ms=0,
+        window_end_ms=3_600_000,
+        analytics_config=AnalyticsConfig(
+            min_seating_visit_ms=60_000, min_choice_opportunities=10
+        ),
+    )
+    by_id = {t.table_id: t for t in report.tables}
+
+    assert by_id["T03"].brief_interruptions_ignored == 5
+    assert by_id["T03"].turnover_count == 0
+    assert by_id["T03"].choice_selected == 0
+    assert by_id["T03"].choice_opportunities == 10
+    assert by_id["T03"].location_observation_status == "flag_for_location_inspection"
+    assert "T03" in report.flagged_for_location_inspection
+

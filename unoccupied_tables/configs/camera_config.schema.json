@@ -58,35 +58,35 @@
       "description": "Hysteresis, minimum-duration, and occlusion/dropout thresholds (in ms).",
       "properties": {
         "occupied_enter_ms": {
-          "default": 5000,
-          "description": "Minimum sustained seated presence to enter occupied (filters passing waiters)",
+          "default": 12000,
+          "description": "Minimum sustained seated presence to enter occupied (filters passing & pausing waiters)",
           "minimum": 500,
           "title": "Occupied Enter Ms",
           "type": "integer"
         },
         "absence_grace_ms": {
-          "default": 15000,
-          "description": "Grace period before ending occupied (prevents brief absence split)",
+          "default": 25000,
+          "description": "Grace period before ending occupied (prevents short absences from splitting visits)",
           "minimum": 1000,
           "title": "Absence Grace Ms",
           "type": "integer"
         },
         "reoccupy_dirty_confirm_ms": {
-          "default": 10000,
-          "description": "Sustained seated presence required to flag reoccupation of a dirty table",
+          "default": 20000,
+          "description": "Sustained seated presence to flag reoccupation of a dirty table (lets waiters clear/wipe safely)",
           "minimum": 1000,
           "title": "Reoccupy Dirty Confirm Ms",
           "type": "integer"
         },
         "dirty_confirm_ms": {
-          "default": 3000,
+          "default": 4000,
           "description": "Sustained visible items required to confirm dirty state",
           "minimum": 500,
           "title": "Dirty Confirm Ms",
           "type": "integer"
         },
         "clear_confirm_ms": {
-          "default": 5000,
+          "default": 6000,
           "description": "Sustained visibly clear surface required to confirm clear and resolve incidents",
           "minimum": 500,
           "title": "Clear Confirm Ms",

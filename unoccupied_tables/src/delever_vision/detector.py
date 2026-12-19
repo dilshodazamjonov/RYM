@@ -527,7 +527,7 @@ class TableCropClassifierDetector(BaseTableDetector):
         imgsz: int = 224,
         context_pad: float = 0.15,
         dirty_prob_threshold: float = 0.35,
-        min_conf_threshold: float = 0.45,
+        min_conf_threshold: float = 0.55,
         device: str | None = None,
         change_scorer: TabletopChangeScorer | None = None,
     ) -> None:

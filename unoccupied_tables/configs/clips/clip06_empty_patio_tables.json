@@ -247,11 +247,11 @@
     }
   ],
   "thresholds": {
-    "occupied_enter_ms": 5000,
-    "absence_grace_ms": 15000,
-    "reoccupy_dirty_confirm_ms": 10000,
-    "dirty_confirm_ms": 3000,
-    "clear_confirm_ms": 5000,
+    "occupied_enter_ms": 12000,
+    "absence_grace_ms": 25000,
+    "reoccupy_dirty_confirm_ms": 20000,
+    "dirty_confirm_ms": 4000,
+    "clear_confirm_ms": 6000,
     "cleaning_alert_delay_ms": 60000,
     "vote_window_size": 5,
     "items_enter_votes": 4,
