@@ -261,10 +261,14 @@ test.describe('ve3_g421_cal_final_full / G421 against the live API', () => {
       await open(page, G421_RUN, t, 'manager', 'G421')
       const v = await analytics(request, G421_RUN, 'visitors', t, 'G421')
       const cam = v.cameras.find((c: Json) => c.camera_id === 'G421')
-      await expect(page.getByTestId('kpi-entries')).toContainText(String(cam.entries))
-      await expect(page.getByTestId('kpi-exits')).toContainText(String(cam.exits))
-      await expect(page.getByTestId('kpi-counter')).toContainText(String(cam.cashier_visit_events))
-      await expect(page.getByTestId('kpi-counter')).toContainText(`${cam.tracks_with_cashier_visit} tracker identities`)
+      await expect(page.getByTestId('kpi-entries')).toHaveAttribute('data-value', String(cam.entries), { timeout: 10_000 })
+      await expect(page.getByTestId('kpi-counter')).toHaveAttribute('data-value', String(cam.cashier_visit_events))
+      // Exits and tracker identities are technical: Details only.
+      await page.getByTestId('details-button').click()
+      const note = page.getByTestId('details-note-visitors')
+      await expect(note).toContainText(`${cam.exits} (low confidence`)
+      await expect(note).toContainText(`${cam.cashier_visit_events} events from ${cam.tracks_with_cashier_visit} tracker identities`)
+      await page.keyboard.press('Escape')
       if (t === end) {
         // Baseline export totals (Stage 4B report): 2 entries, 1 exit, 12 counter interactions, 10 tracker IDs.
         expect(cam).toMatchObject({ entries: 2, exits: 1, cashier_visit_events: 12, tracks_with_cashier_visit: 10, track_lost_events: 2 })

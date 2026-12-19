@@ -8,6 +8,8 @@ import { AttachFootageDialog, FootageStage, type Footage } from '@/components/ap
 import { KpiStrip } from '@/components/app/Kpis'
 import { ReplayTransport } from '@/components/app/ReplayTransport'
 import { SharedSessionBar } from '@/components/app/SharedSessionBar'
+import { ScopeLine } from '@/components/app/ScopeLine'
+import { DoorReplay } from '@/views/replay/DoorReplay'
 import { TableScene } from '@/components/app/TableScene'
 import { TaskQueue } from '@/components/app/TaskQueue'
 import { tableKey } from '@/domain/events'
@@ -16,8 +18,6 @@ import type { IncidentView, TableView } from '@/domain/projection'
 import { useSession } from '@/state/session'
 import { catalogEntry, type MediaEntry } from '@/data/api/catalog'
 import { useMediaAvailability } from '@/data/api/useMediaAvailability'
-import { cameraAt } from '@/data/api/analytics'
-import { isVisitorEvent } from '@/domain/events'
 import { Button } from '@/components/ui/button'
 import { Film } from 'lucide-react'
 
@@ -88,7 +88,10 @@ function Stage() {
   }, [footage])
   const entry = sourceKind === 'api' ? catalogEntry(run?.runId) : undefined
   const media = entry?.media ?? NO_MEDIA
-  const { offered, missing, checking } = useMediaAvailability(media)
+  const avail = useMediaAvailability(media)
+  // Renders whose burned-in counters disagree with the API open only from Details.
+  const offered = avail.offered.filter((m) => !m.conflictingCounters)
+  const { missing, checking } = avail
   if (!run) return null
 
   const target = { runId: run.runId, cameraId: run.cameraId, geometry: run.geometry, verifiedMedia: media }
@@ -114,7 +117,7 @@ function Stage() {
                 Synthetic sample · not camera data
               </Badge>
             )}
-            <p className="text-[17px] font-semibold text-foreground">No table events on camera {run.cameraId}</p>
+            <p className="text-[17px] font-semibold text-foreground">No table events in this run</p>
             <p className="text-sm" data-testid="media-state" data-media={checking ? 'checking' : offered.length ? 'available' : missing.length ? 'missing' : 'none'}>
               {offered.length
                 ? 'Play the verified recording to follow this run.'
@@ -235,52 +238,6 @@ function FocusTiming() {
   )
 }
 
-/** Café door runs: what has happened by the playhead (API snapshot) plus the event log. */
-function DoorLive() {
-  const { analytics, run } = useSession()
-  const snap = analytics.snapshot
-  const cam = snap && run ? cameraAt(snap, run.cameraId, run.timeline.events.some(isVisitorEvent)) : undefined
-  const figures: [string, string, string][] = cam
-    ? [
-        [catalogEntry(run?.runId)?.synthetic ? 'Entries · door' : 'Entries · right door', String(cam.entries), cam.entries === 0 ? 'No entries yet' : 'Confirmed crossings'],
-        ['Counter interactions', String(cam.cashier_visit_events), `${cam.tracks_with_cashier_visit} tracker identities`],
-        ['Exits', String(cam.exits), 'Low confidence'],
-      ]
-    : []
-  return (
-    <section aria-labelledby="door-live-title" className="flex h-full min-h-0 flex-col gap-3 rounded-2xl border bg-card p-4"
-      data-testid="door-live"
-      data-as-of={snap?.asOfMs}
-      data-entries={cam?.entries}
-      data-counter={cam?.cashier_visit_events}
-      data-exits={cam?.exits}
-    >
-      <h2 id="door-live-title" className="text-[17px] font-bold">
-        At {snap ? clockLabel(snap.asOfMs) : '…'} on camera {run?.cameraId}
-      </h2>
-      {snap && !cam ? (
-        <p className="text-sm text-muted-foreground">No visitor events yet.</p>
-      ) : (
-        <dl className="grid grid-cols-3 gap-2">
-          {figures.map(([t, v, c]) => (
-            <div key={t} className="rounded-xl bg-muted/60 p-3">
-              <dt className="text-xs font-semibold text-muted-foreground">{t}</dt>
-              <dd className="tnum text-[26px] leading-tight font-bold">{v}</dd>
-              <dd className="text-xs text-muted-foreground">{c}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <div className="-mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
-        <EventLog limit={10} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {catalogEntry(run?.runId)?.synthetic ? 'Synthetic sample replayed, not camera data.' : 'Recorded data replayed.'} Events, not unique visitors or purchases.
-      </p>
-    </section>
-  )
-}
-
 function LeftPanel() {
   const { projection } = useSession()
   const [panel, setPanel] = useState<Panel>('staff')
@@ -358,35 +315,29 @@ export function ReplayView() {
     return () => window.removeEventListener('keydown', onKey)
   }, [clock])
 
-  const meta = run?.tables.find((t) => t.tableId === run.focusTableId)
+  const isDoor = run !== null && run.tables.length === 0 && sourceKind === 'api'
   return (
     <main className="mx-auto flex w-full max-w-[1720px] flex-col gap-4 px-4 py-4 sm:px-6 lg:h-[calc(100dvh-65px)] lg:px-8 lg:py-5">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
-          <h1 className="text-[30px] leading-tight font-bold tracking-[-0.04em] text-balance sm:text-[34px]">{run && run.tables.length === 0 && sourceKind === 'api' ? 'Café replay' : 'Cleaning replay'}</h1>
-          <p className="text-[15px] text-muted-foreground sm:text-base">
-            {run?.focusTableId
-              ? `${tableName(run.focusTableId)}${meta?.zone ? ` · ${meta.zone}` : ''}`
-              : run
-                ? `Camera ${run.cameraId} · visitor events only, no tables`
-                : 'No run selected'}
-            {run && <span className="hidden sm:inline"> · {run.title}</span>}
-          </p>
+          <h1 className="text-[30px] leading-tight font-bold tracking-[-0.04em] text-balance sm:text-[34px]">{isDoor ? 'Café replay' : 'Cleaning replay'}</h1>
+          <ScopeLine view="replay" />
         </div>
-        <div className="flex items-center gap-3">
-          <p className="hidden max-w-[460px] text-right text-sm text-muted-foreground lg:block">{run?.provenance.detail}</p>
-          <Badge variant="replay">Replay</Badge>
-        </div>
+        <Badge variant="replay">Replay</Badge>
       </div>
       <DataGate>
-        <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(360px,2fr)_3fr]">
-          <div className="order-2 min-w-0 min-h-0 lg:order-1 lg:h-full">
-            {run && run.tables.length === 0 && sourceKind === 'api' ? <DoorLive /> : <LeftPanel />}
+        {isDoor ? (
+          <DoorReplay />
+        ) : (
+          <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(360px,2fr)_3fr]">
+            <div className="order-2 min-w-0 min-h-0 lg:order-1 lg:h-full">
+              <LeftPanel />
+            </div>
+            <div className="order-1 aspect-[780/439] min-w-0 min-h-0 overflow-hidden rounded-2xl border bg-card lg:order-2 lg:aspect-auto">
+              <Stage />
+            </div>
           </div>
-          <div className="order-1 aspect-[780/439] min-w-0 min-h-0 overflow-hidden rounded-2xl border bg-card lg:order-2 lg:aspect-auto">
-            <Stage />
-          </div>
-        </div>
+        )}
         <ReplayTransport />
       </DataGate>
     </main>

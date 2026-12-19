@@ -20,6 +20,10 @@ export interface MediaEntry {
   overlayNote: string
   /** Offer this file only when the named file is not available on this machine. */
   fallbackFor?: string
+  /** The default recording of the presentation (Replay and Manager open it). */
+  primary?: boolean
+  /** Burned-in counters disagree with the API: offered only from Details, with the warning. */
+  conflictingCounters?: boolean
 }
 
 export interface EvaluationNote {
@@ -36,6 +40,10 @@ export interface RunCatalogEntry {
   kind: 'tables' | 'door'
   /** Generated demo data, not CV output: always labelled as a sample. */
   synthetic?: boolean
+  /** Camera layout drawn under the heat layer (see data/layouts). Only with matching geometry. */
+  layout?: 'G421'
+  /** Known event-level caveats shown in Details (never on the main screens). */
+  diagnostics?: string[]
   description: string
   /** Processed-coverage end verified from a decoder report (used when the run has no duration). */
   verifiedCoverageEndMs?: number
@@ -64,6 +72,12 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
     kind: 'door',
     description:
       'Held-out 5-minute café recording (MEVA G421, 2018-03-07 17:20–17:25), Stage 4C pipeline D: BoT-SORT without Re-ID or camera-motion compensation, event profile R. Draft geometry.',
+    layout: 'G421',
+    diagnostics: [
+      'The exit at 01:19 (79.7 s, track G421-3) is a known false exit: kept as a raw result.',
+      'One real exit, at about 03:01 (181.2 s), was missed: the person was first detected beside the door, after the line.',
+      'Track JG421-248 was lost at 04:47 (287.3 s). A lost track is not an exit.',
+    ],
     verifiedCoverageEndMs: 300000,
     coverageEvidence:
       'Decoder report of the source recording (s4c_g421_main_trk_bytetrack_full, whose observations D replayed): first frame at 0 ms, 9 001 frames, decoded span 300 000 ms, end of stream reached.',
@@ -79,6 +93,7 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
         evidence:
           'Rendered by present_render.py from 2018-03-07.17-20-00.17-25-00.school.G421.r13.avi for run s4c_main_D_botsort_R with --start-ms 0 (9 001 frames, 30 fps). Burned-in clock at 3:02.0 = video 182.0 s.',
         overlayNote: D_OVERLAY_NOTE,
+        conflictingCounters: true,
       },
       {
         file: BOX_CLIP,
@@ -91,7 +106,8 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
         evidence:
           'RYM 6A box replay (style A) of run D: source frames 5160–6899 of 2018-03-07.17-20-00.17-25-00.school.G421.r13.avi, 1 740 frames at 30 fps, frame k = run 172 000 + k·1000/30 ms. SHA-256 2af3f548…a29, checked by the media route.',
         overlayNote:
-          "Boxes are pipeline D's confirmed, observed tracker boxes (up to 67 ms old). No IDs or counters are drawn; RYM's panels use the API.",
+          'Boxes mark people the tracker followed (drawn up to 67 ms late). No counters are drawn; the figures beside the video come from the live data.',
+        primary: true,
       },
       {
         file: 'demo_main_D_172-230s.mp4',
@@ -104,6 +120,7 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
         evidence: 'Rendered with --start-ms 172000 --end-ms 230000 (1 738 frames). Burned-in clock reads 3:02.0 at video 10.0 s.',
         overlayNote: D_OVERLAY_NOTE,
         fallbackFor: BOX_CLIP,
+        conflictingCounters: true,
       },
     ],
     evaluation: {
@@ -133,6 +150,7 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
     cameraId: 'G421',
     label: 'Café calibration · Recorded',
     kind: 'door',
+    layout: 'G421',
     description: 'Calibration recording (MEVA G421 16:50–16:55), original Stage 4B baseline. Its one exit was later judged false.',
   },
   {

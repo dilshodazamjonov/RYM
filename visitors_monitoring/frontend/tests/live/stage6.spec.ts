@@ -243,89 +243,242 @@ test('API outage: visible error, no local success, recovery after retry', async 
   await a.ctx.close()
 })
 
-test.describe('café recording, pipeline D', () => {
-  test('direct Manager visit opens a labelled full-recording summary that matches the API', async ({ page, request }) => {
+test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
+  type Cam = { entries: number; cashier_visit_events: number; exits: number; tracks_with_cashier_visit: number }
+  async function visitorsAt(request: APIRequestContext, asOf: number): Promise<Cam> {
+    return (await api(request, `/api/v1/runs/${D}/analytics/visitors?as_of_ms=${asOf}&camera_id=G421`)).cameras[0] as Cam
+  }
+  async function heatAt(request: APIRequestContext, asOf: number): Promise<Json> {
+    return api(request, `/api/v1/runs/${D}/analytics/heatmap?as_of_ms=${asOf}&from_ms=0&grid_w=32&grid_h=18&camera_id=G421`)
+  }
+  /**
+   * The map draws exactly the API's non-empty cells for the same instant, on its grid, except the
+   * cells whose centre lies inside the service counter (x < 0.18, y >= 0.6): a drawing mask only.
+   */
+  async function expectMapMatchesApi(page: Page, request: APIRequestContext, asOf: number) {
+    const h = await heatAt(request, asOf)
+    const cellsApi = h.cells as number[][]
+    let nonEmpty = 0
+    let masked = 0
+    cellsApi.forEach((row, r) =>
+      row.forEach((v, c) => {
+        if (v <= 0) return
+        nonEmpty += 1
+        if ((c + 0.5) / 32 < 0.18 && (r + 0.5) / 18 >= 0.6) masked += 1
+      }),
+    )
+    const cells = page.getByTestId('heat-cells')
+    await expect(cells).toHaveAttribute('data-total', String(h.total_person_seconds), { timeout: 10_000 })
+    await expect(cells).toHaveAttribute('data-grid', '32x18')
+    await expect(cells).toHaveAttribute('data-masked', String(masked))
+    await expect(cells.locator('rect')).toHaveCount(nonEmpty - masked)
+    await expect(page.getByTestId('heatmap-scope')).toContainText(`00:00–${clock(asOf)}`)
+  }
+  const clock = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
+  async function figures(page: Page): Promise<[string | null, string | null]> {
+    return [await page.getByTestId('kpi-entries').getAttribute('data-value'), await page.getByTestId('kpi-counter').getAttribute('data-value')]
+  }
+
+  test('direct Manager visit: full period, heatmap over the café layout, plain business wording', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
     await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
     await expect(page.getByTestId('manager-scope')).toHaveAttribute('data-mode', 'summary', { timeout: 10_000 })
-    await expect(page.getByTestId('manager-scope')).toContainText('Full-recording summary · 00:00–05:00')
-    const v = (await api(request, `/api/v1/runs/${D}/analytics/visitors?as_of_ms=300000&camera_id=G421`)).cameras[0]
-    expect(v).toMatchObject({ entries: 2, exits: 1, cashier_visit_events: 11, tracks_with_cashier_visit: 10 })
-    await expect(page.getByTestId('kpi-entries')).toContainText('2')
-    await expect(page.getByTestId('kpi-counter')).toContainText('11')
-    await expect(page.getByTestId('kpi-counter')).toContainText('10 tracker identities')
-    await expect(page.getByTestId('kpi-exits')).toContainText('low confidence')
-    const h = await api(request, `/api/v1/runs/${D}/analytics/heatmap?as_of_ms=300000&from_ms=0&grid_w=32&grid_h=18&camera_id=G421`)
-    expect(h.mass_check.equal).toBe(true)
-    const total = (h.total_person_seconds as number).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    await expect(page.getByTestId('heatmap-total')).toContainText(`${total} person-seconds · 0:00–05:00`)
-    await expect(page.getByTestId('evaluation')).toContainText('5 of 8')
-    await page.screenshot({ path: `${SHOTS}/d_summary_heatmap.png`, fullPage: true })
-
-    // Explicit t=0: nothing from the future.
-    await page.goto(`/?source=api&run=${D}&camera=G421&t=0#/manager`)
-    await expect(page.getByTestId('manager-scope')).toHaveAttribute('data-mode', 'replay')
-    await expect(page.getByTestId('sync-status')).toHaveAttribute('data-as-of', '0', { timeout: 10_000 })
-    await expect(page.getByTestId('kpi-entries')).toContainText('No entries yet')
-    await expect(page.getByTestId('arrivals-summary')).toContainText('No entries yet')
-    // At 3:00: one entry, heatmap limited to bins ended by the playhead.
-    await page.goto(`/?source=api&run=${D}&camera=G421&t=180000#/manager`)
-    await expect(page.getByTestId('sync-status')).toHaveAttribute('data-as-of', '180000', { timeout: 10_000 })
-    await expect(page.getByTestId('kpi-entries')).toContainText('1')
-    const h180 = await api(request, `/api/v1/runs/${D}/analytics/heatmap?as_of_ms=180000&from_ms=0&grid_w=32&grid_h=18&camera_id=G421`)
-    const t180 = (h180.total_person_seconds as number).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    await expect(page.getByTestId('heatmap-total')).toContainText(`${t180} person-seconds · 0:00–03:00`)
+    await expect(page.getByTestId('scope-text')).toHaveText('Café · Recorded · 5 min · Full period')
+    expect(await visitorsAt(request, 300000)).toMatchObject({ entries: 2, exits: 1, cashier_visit_events: 11, tracks_with_cashier_visit: 10 })
+    await expect.poll(() => figures(page)).toEqual(['2', '11'])
+    await expect(page.getByTestId('kpi-entries')).toContainText('Right entrance')
+    await expect(page.getByTestId('kpi-counter')).toContainText('Includes repeat visits')
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'heatmap')
+    await expect(page.getByTestId('cafe-layout')).toBeVisible()
+    await expect(page.getByText('Approximate café layout')).toBeVisible()
+    await expect(page.getByText('Less time', { exact: true })).toBeVisible()
+    await expect(page.getByText('More time', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('map-note')).toContainText('The staff side of the counter is hidden.')
+    await expect(page.getByTestId('map-counter')).toBeVisible()
+    await expectMapMatchesApi(page, request, 300000)
+    // Latest five relevant events, newest first, plus Show all.
+    const items = page.getByTestId('activity-list').locator('li')
+    await expect(items).toHaveCount(5)
+    await expect(items.first()).toHaveAttribute('data-ts', '284600')
+    await expect(items.first()).toContainText('Counter visit')
+    await page.getByTestId('activity-show-all').click()
+    await expect(items).toHaveCount(13) // 2 entries + 11 counter visits; exits and lost tracks are Details only
+    // Technical detail stays in Details: no run id, camera code, track ids, exits or raw units on the page.
+    const main = await page.locator('main').innerText()
+    for (const t of [D, 'G421', 'person-seconds', 'pipeline', 'BoT-SORT']) expect(main).not.toContain(t)
+    for (const re of [/\btrack\b/i, /\bexits?\b/i, /\bID\b/]) expect(main).not.toMatch(re)
+    await page.getByTestId('details-button').click()
+    const details = page.getByTestId('details-panel')
+    await expect(details.getByTestId('details-note-heatmap')).toContainText('person-seconds')
+    await expect(details.getByTestId('details-note-heatmap')).toContainText('equals the independent sum')
+    await expect(details.getByTestId('details-note-visitors')).toContainText('known false exit')
+    await expect(details.getByTestId('details-note-visitors')).toContainText('was missed')
+    await expect(details.getByTestId('details-note-visitors')).toContainText('not an exit')
+    // The older renders are only here, with their counter warning.
+    const rec = details.getByTestId('details-recordings')
+    await expect(rec.locator('[data-file="full_main_D_selected.mp4"]').getByTestId('conflict-warning')).toBeVisible()
+    await expect(rec.locator('[data-file="rym_cafe_G421_D_172-230s_boxes.mp4"]')).toContainText('default')
+    await page.keyboard.press('Escape')
+    await page.screenshot({ path: `${SHOTS}/6d_manager_full_period.png`, fullPage: true })
+    expect(errors).toEqual([])
   })
 
-  test('café replay follows the verified recording: offset, seek, speed, rewind, excerpt', async ({ page }) => {
-    await openAt(page, 177000, 'replay', undefined, D, 'G421')
-    await page.getByRole('button', { name: 'Play the recording' }).click()
-    await expect(page.getByTestId('footage')).toHaveAttribute('data-check', 'ok', { timeout: 20_000 })
-    await expect(page.getByTestId('footage')).toHaveAttribute('data-offset', '0')
-    const video = page.locator('video')
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(177)
-    await expect(page.getByTestId('door-live')).toContainText('Entries · right door1')
-    // Second entry at 210.7 s.
+  test('figures and map follow the playhead, also backwards: 02:50, 04:35, 00:00', async ({ page, request }) => {
+    for (const [t, entries, counter] of [[170000, 0, 7], [275000, 2, 10]] as const) {
+      await page.goto(`/?source=api&run=${D}&camera=G421&t=${t}&n=${t}#/manager`)
+      await expect(page.getByTestId('manager-scope')).toHaveAttribute('data-mode', 'replay', { timeout: 10_000 })
+      await expect(page.getByTestId('scope-text')).toHaveText(`Café · Recorded · 5 min · Activity through ${clock(t)}`)
+      expect(await visitorsAt(request, t)).toMatchObject({ entries, cashier_visit_events: counter })
+      await expect.poll(() => figures(page)).toEqual([String(entries), String(counter)])
+      await expectMapMatchesApi(page, request, t)
+    }
+    // Backward seek on the shared timeline from 04:35 to 02:50 (Home, then forward to 170 s).
     const slider = page.getByRole('slider', { name: 'Replay position' })
     await slider.focus()
-    for (let i = 0; i < 34; i += 1) await page.keyboard.press('ArrowRight')
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime))).toBe(211)
-    await expect(page.getByTestId('door-live')).toContainText('Entries · right door2', { timeout: 10_000 })
-    // Speed: 2x for ~1.5 s moves the run clock ~3 s, matching the video.
-    await page.getByRole('radio', { name: '2 times speed' }).click()
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(2)
-    await page.getByRole('button', { name: 'Play', exact: true }).click()
-    await page.waitForTimeout(1500)
-    await page.getByRole('button', { name: 'Pause', exact: true }).click()
-    const run = Number(await slider.getAttribute('aria-valuenow'))
-    const vid = await video.evaluate((v: HTMLVideoElement) => v.currentTime * 1000)
-    expect(Math.abs(run - vid)).toBeLessThan(150)
-    expect(run).toBeGreaterThan(212000)
-    // Rewind before the first entry (focus the scrubber again after the Pause click).
-    await slider.focus()
-    for (let i = 0; i < 40; i += 1) await page.keyboard.press('ArrowLeft')
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(177)
-    await expect(page.getByTestId('door-live')).toContainText('Entries · right door0', { timeout: 10_000 })
-    await page.getByRole('button', { name: 'Detach' }).click()
+    await page.keyboard.press('Home')
+    for (let i = 0; i < 170; i += 1) await page.keyboard.press('ArrowRight')
+    await expect(slider).toHaveAttribute('aria-valuenow', '170000')
+    await expect(page.getByTestId('sync-status')).toHaveAttribute('data-as-of', '170000', { timeout: 10_000 })
+    await expect.poll(() => figures(page)).toEqual(['0', '7'])
+    await expectMapMatchesApi(page, request, 170000)
+    // At 00:00 the figures are a real zero, not missing data.
+    await page.keyboard.press('Home')
+    await expect(page.getByTestId('sync-status')).toHaveAttribute('data-as-of', '0', { timeout: 10_000 })
+    await expect.poll(() => figures(page)).toEqual(['0', '0'])
+    await expect(page.getByTestId('activity-empty')).toContainText('No entries or counter visits yet by 00:00')
+  })
 
-    // Excerpt: run 182 s is video 10 s (offset 172 000 applied once).
-    await openAt(page, 182000, 'replay', undefined, D, 'G421')
-    await page.getByRole('button', { name: /Café excerpt/ }).click()
+  test('cards and map labels select an area and filter the activity; keyboard works', async ({ page }) => {
+    await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
+    await expect.poll(() => figures(page)).toEqual(['2', '11'])
+    const entries = page.getByTestId('kpi-entries')
+    await entries.focus()
+    await page.keyboard.press('Enter')
+    await expect(entries).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('map-entrance')).toHaveAttribute('data-focus', 'true')
+    await expect(page.getByTestId('map-label-entrance')).toHaveAttribute('aria-pressed', 'true')
+    const items = page.getByTestId('activity-list').locator('li')
+    await expect(items).toHaveCount(2)
+    await expect(items.nth(0)).toContainText('Entry at right door')
+    await expect(items.nth(0)).toHaveAttribute('data-ts', '210700')
+    // The matching map label switches to counter visits.
+    const counter = page.getByTestId('map-label-counter')
+    await counter.focus()
+    await page.keyboard.press('Space')
+    await expect(page.getByTestId('kpi-counter')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('map-counter')).toHaveAttribute('data-focus', 'true')
+    await expect(items.first()).toContainText('Counter visit')
+    await page.getByTestId('activity-show-all').click()
+    await expect(items).toHaveCount(11)
+    await page.getByRole('button', { name: 'Clear filter' }).click()
+    await expect(items).toHaveCount(13)
+  })
+
+  test('Heatmap, Layout and Camera views keep the playhead and session', async ({ page }) => {
+    await openAt(page, 182000, 'manager', undefined, D, 'G421')
+    const url = new URL(page.url())
+    await page.getByRole('radio', { name: 'Camera' }).click()
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'camera')
+    const cam = page.getByTestId('map-camera')
+    await expect(cam).toHaveAttribute('data-offset', '172000')
+    await expect.poll(() => cam.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10), { timeout: 15_000 }).toBe(10)
+    await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
+    expect(new URL(page.url()).searchParams.get('layer')).toBe('camera')
+    for (const k of ['run', 'camera', 'source']) expect(new URL(page.url()).searchParams.get(k)).toBe(url.searchParams.get(k))
+    await page.screenshot({ path: `${SHOTS}/6d_manager_camera_182s.png` })
+    // Outside the clip the camera layer says so and offers to go there.
+    await page.getByRole('radio', { name: 'Heatmap' }).click()
+    await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
+    await expect(page.getByTestId('heat-cells')).toBeVisible()
+    await expect(page.getByTestId('map-counter')).toBeVisible()
+    await page.getByRole('radio', { name: 'Layout' }).click()
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'layout')
+    await expect(page.getByTestId('heat-cells')).toHaveCount(0)
+    await expect(page.getByTestId('cafe-layout')).toBeVisible()
+    await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
+    await page.getByRole('radio', { name: 'Heatmap' }).click()
+    await openAt(page, 60000, 'manager', undefined, D, 'G421')
+    await page.getByRole('radio', { name: 'Camera' }).click()
+    await expect(page.getByTestId('camera-unavailable')).toContainText('covers 02:52–03:50 only')
+  })
+
+  test('Watch opens the box clip in Replay at the event time (offset applied once)', async ({ page, request }) => {
+    await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
+    await expect.poll(() => figures(page)).toEqual(['2', '11'])
+    await page.getByTestId('kpi-entries').click()
+    const first = page.getByTestId('activity-list').locator('li[data-ts="177000"]')
+    await first.getByRole('button', { name: 'Watch at 02:57' }).click()
+    await expect(page).toHaveURL(/#\/replay/)
     await expect(page.getByTestId('footage')).toHaveAttribute('data-check', 'ok', { timeout: 20_000 })
     await expect(page.getByTestId('footage')).toHaveAttribute('data-offset', '172000')
-    await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => Math.round(v.currentTime))).toBe(10)
-    await page.getByRole('button', { name: 'Detach' }).click()
+    await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(5)
+    await expect(page.getByTestId('door-live')).toHaveAttribute('data-entries', '1', { timeout: 10_000 })
+    expect((await visitorsAt(request, 177000)).entries).toBe(1)
+    // Events without footage say so instead of offering a button.
+    await page.goto(`/?source=api&run=${D}&camera=G421&n=w#/manager`)
+    await expect(page.getByTestId('activity-list').locator('li[data-ts="284600"]')).toContainText('No video')
+  })
 
-    // Back on the full recording at 3:02 for the presentation capture.
-    await page.getByRole('button', { name: 'Play the recording' }).click()
+  test('Replay defaults to the box-only clip inside its window and the map outside it', async ({ page }) => {
+    await openAt(page, 182000, 'replay', undefined, D, 'G421')
     await expect(page.getByTestId('footage')).toHaveAttribute('data-check', 'ok', { timeout: 20_000 })
-    await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => Math.round(v.currentTime))).toBe(182)
-    await page.waitForTimeout(600)
-    await page.screenshot({ path: `${SHOTS}/d_cafe_replay_182s.png` })
-
-    // Café footage is never offered on hall table events.
-    await openAt(page, 90000, 'replay')
+    await expect(page.getByTestId('footage')).toHaveAttribute('data-offset', '172000')
+    await expect(page.getByTestId('overlay-note')).not.toContainText('Burned-in counters')
     await expect(page.getByRole('button', { name: 'Play the recording' })).toHaveCount(0)
-    await expect(page.getByText('Illustration, not camera footage')).toBeVisible()
+    await expect(page.getByTestId('door-live')).toHaveAttribute('data-entries', '1', { timeout: 10_000 })
+    await page.screenshot({ path: `${SHOTS}/6d_replay_box_clip_182s.png` })
+    await openAt(page, 60000, 'replay', undefined, D, 'G421')
+    await expect(page.getByTestId('footage')).toHaveCount(0)
+    await expect(page.getByTestId('cafe-map')).toBeVisible()
+    await expect(page.getByTestId('scope-text')).toHaveText('Café · Recorded · 5 min · Activity through 01:00')
+    // Exits never appear on the scrubber or the activity list.
+    await expect(page.getByText('Exit', { exact: true })).toHaveCount(0)
+    // The old full render opens from Details only, with its warning kept.
+    await page.getByTestId('details-button').click()
+    await page.getByTestId('details-recordings').locator('[data-file="full_main_D_selected.mp4"]').getByRole('button', { name: 'Open in Replay' }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('footage')).toHaveAttribute('data-offset', '0', { timeout: 20_000 })
+    await expect(page.getByTestId('overlay-note')).toContainText('Burned-in counters')
+  })
+
+  test('map, layout and heat stay aligned on phone and laptop', async ({ browser }) => {
+    for (const [w, hgt] of [[390, 844], [1366, 768], [1920, 1080]] as const) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: hgt } })
+      const page = await ctx.newPage()
+      await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
+      await expect(page.getByTestId('heat-cells')).toBeVisible({ timeout: 15_000 })
+      const frame = (await page.getByTestId('map-frame').boundingBox())!
+      // Inner box (inside the 1 px border): the SVG, heat grid and labels share it exactly.
+      const inner = await page.getByTestId('map-frame').evaluate((el) => ({ w: el.clientWidth, h: el.clientHeight }))
+      const svg = (await page.getByTestId('map-frame').locator('svg').boundingBox())!
+      expect(Math.abs(inner.w / inner.h - 1920 / 1072)).toBeLessThan(0.01)
+      expect(Math.abs(svg.width - inner.w) + Math.abs(svg.height - inner.h)).toBeLessThan(1)
+      for (const id of ['entrance', 'counter']) {
+        const b = (await page.getByTestId(`map-label-${id}`).boundingBox())!
+        expect(b.x).toBeGreaterThanOrEqual(frame.x - 1)
+        expect(b.x + b.width).toBeLessThanOrEqual(frame.x + frame.width + 1)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await page.screenshot({ path: `${SHOTS}/6d_manager_${w}.png`, fullPage: true })
+      await ctx.close()
+    }
+  })
+
+  test('cameras without matching geometry never get the café layout', async ({ page }) => {
+    // G420 (separate entrance, empty export): an explicit empty state, never zeros, never the café drawing.
+    await page.goto(`/?source=api&run=ve3_g420_entr_final_0_60#/manager`)
+    await expect(page.getByTestId('data-empty')).toContainText('This run has no events', { timeout: 10_000 })
+    await expect(page.getByTestId('kpi-entries')).toHaveCount(0)
+    await expect(page.getByTestId('cafe-layout')).toHaveCount(0)
+    // The calibration run shares G421's reviewed geometry, so it may use the layout.
+    await page.goto(`/?source=api&run=ve3_g421_cal_final_full&camera=G421&n=c#/manager`)
+    await expect(page.getByTestId('cafe-layout')).toBeVisible({ timeout: 15_000 })
+    // Hall keeps its table metrics and staff workflow.
+    await page.goto(`/?source=api&run=demo1&camera=hall&n=h#/manager`)
+    await expect(page.getByTestId('kpi-alert-to-resolution')).toContainText('43', { timeout: 10_000 })
+    await expect(page.getByTestId('cafe-map')).toHaveCount(0)
+    await expect(page.getByTestId('scope-text')).toHaveText('Table sample · Recorded · 2 min · Full period')
   })
 })
 
@@ -344,7 +497,7 @@ test.describe('RYM 6A box clip on run D (local recording)', () => {
   /** Open the replay at a run time and attach the box clip: the clock seeks the clip to it. */
   async function attachAt(page: Page, runMs: number): Promise<void> {
     await openAt(page, runMs, 'replay', undefined, D, 'G421')
-    await page.getByRole('button', { name: /Café excerpt 2:52–3:50 with tracker boxes/ }).click()
+    // The verified box-only clip opens by default when the playhead is inside its window.
     await expect(page.getByTestId('footage')).toHaveAttribute('data-check', 'ok', { timeout: 20_000 })
     await expect(page.getByTestId('footage')).toHaveAttribute('data-offset', '172000')
     await expect.poll(() => clipMs(page)).toBe(runMs - 172000)
@@ -367,7 +520,7 @@ test.describe('RYM 6A box clip on run D (local recording)', () => {
     const meta = await page.locator('video').evaluate((v: HTMLVideoElement) => [v.videoWidth, v.videoHeight, Math.round(v.duration * 1000)])
     expect(meta).toEqual([1920, 1072, 58000])
     // No counter caveat on this clip (it draws no counters); its own note says what is drawn.
-    await expect(page.getByTestId('overlay-note')).toContainText('tracker boxes')
+    await expect(page.getByTestId('overlay-note')).toContainText('Boxes mark people the tracker followed')
     await expect(page.getByTestId('overlay-note')).not.toContainText('Burned-in counters')
 
     // Clip start = run 172 s: 7 counter interactions so far (11 over the whole recording).
@@ -447,6 +600,9 @@ test.describe('RYM 6A box clip on run D (local recording)', () => {
         [unnamed, /Only the verified recordings of this run can be used/],
       ] as const) {
         await openAt(page, 182000, 'replay', undefined, D, 'G421')
+        // The verified clip opens by default at 03:02; detach it to try another file.
+        await expect(page.getByTestId('footage')).toHaveAttribute('data-check', 'ok', { timeout: 20_000 })
+        await page.getByRole('button', { name: 'Detach' }).click()
         await page.getByRole('button', { name: 'Attach footage' }).click()
         await page.locator('#footage-file').setInputFiles(file)
         await page.locator('#footage-offset').fill('172000')

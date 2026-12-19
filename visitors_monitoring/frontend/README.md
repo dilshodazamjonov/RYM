@@ -167,6 +167,57 @@ The full-recording Manager summary stays separate from the replay. The old burne
 
 **Backend blocker (unchanged, documented, not worked around).** `import_visitor_events --media-report` requires the decoder report's `run_id` to equal the export's `tracking_run_id`. D's decoder report belongs to `s4c_g421_main_trk_bytetrack_full`, so D has no API media or duration. The UI uses the decoder-verified coverage of 0–300 000 ms and the mapping above. A backend fix would accept a decoder report linked through the tracking report's `source.source_run_id` and its observations hash.
 
+## Café Manager and Replay (6D)
+
+A manager should see three things at a glance:
+
+- how many entries and counter visits were recorded;
+- what happened recently;
+- where people spent time.
+
+Every view has one scope line, e.g. "Café · Recorded · 5 min · Full period" or "… · Activity through 04:35". Run ids, camera codes, track ids, exits, lost tracks, raw units, the counter-mask figures and the other recordings are in **Details**.
+
+**Left (40 %).**
+
+- **Entries**, labelled "Right entrance".
+- **Counter visits**, labelled "Includes repeat visits".
+- The five latest entries and counter visits, with **Show all**.
+
+Selecting a card, or the matching map label, highlights the place and filters the list. **Watch** opens the event in Replay when the box clip covers it; otherwise the row says "No video". Visits are never presented as purchases or unique customers.
+
+**Right (60 %): "Where people spent time".** Choose **Heatmap**, **Layout** or **Camera**. Camera appears only when the verified box clip is on this machine.
+
+- **Same frame for drawing and heat:** both use the camera's own perspective (1920×1072, normalised, top-left origin). The heat is the API's 32×18 grid, with its own weights, never warped onto a floor plan.
+- **What is drawn:**
+  - plain rectangles for the lounge, seating and coffee station;
+  - the counting line at the right glass entrance;
+  - the **service counter** as a solid block attached to the bottom-left edges. Its right edge is the customer side.
+- **Where the shapes come from:** gate, service area and blocked view come from the run's config (`G421.R_recommended.json`, equal to `G421.json` and the draft; `tests/unit/layout.test.ts`). The rectangles were placed on frames of the G421 recordings.
+- **Counter mask, drawing only:** heat cells whose centre lies inside the counter (x < 0.18, y ≥ 0.60) are not drawn, so customers never appear to walk through it. Data, totals and analytics are unchanged. Details lists how many cells and person-seconds are hidden.
+- **Where the layout is used:** only on G421 runs whose config matches, never on hall, G420 or the synthetic S901. Without the 5B.2 routes, the map shows the layout and says that time spent is unavailable.
+
+**Defaults.**
+
+- A direct café Manager visit opens the full-period heatmap.
+- Changing the view keeps the playhead and session (`?layer=`).
+- Replay opens the verified box-only clip when the paused playhead is inside 02:52–03:50, and the café map otherwise.
+- The older renders with conflicting burned-in counters open only from Details, with their warning.
+
+**Checked against the live API:**
+
+| Playhead | Entries / counter visits |
+| --- | --- |
+| 02:50 | 0 / 7 |
+| 04:35 | 2 / 10 |
+| Whole run | 2 / 11 |
+
+Also checked:
+
+- a backward seek;
+- clip offset +172 s, with entries stepping at clip 5.0 s and 38.7 s;
+- map cells equal to the API's at each playhead, minus the masked cells;
+- phone and laptop alignment, keyboard access, and missing data versus zero.
+
 ## Start (frontend only)
 
 ```bash

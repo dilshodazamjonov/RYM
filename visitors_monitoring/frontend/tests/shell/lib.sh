@@ -20,7 +20,9 @@ free_port() {
 make_checkout() {
   local dest="$1"
   mkdir -p "$dest"
+  # Tracked files deleted in the work tree are skipped: the copy is what a commit would contain.
   (cd "$SRC_REPO" && git ls-files -co --exclude-standard -z -- visitors_monitoring unoccupied_tables/handoff unoccupied_tables/configs \
+    | while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done \
     | tar --null -T - -cf -) | tar -C "$dest" -xf -
   [ -z "$(find "$dest" -type l)" ] || fail "candidate copy contains symlinks"
 }

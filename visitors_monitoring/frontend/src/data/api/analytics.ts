@@ -360,7 +360,7 @@ export function cameraAt(snap: AnalyticsSnapshot, cameraId: string, runHasVisito
 export interface Heatmap {
   run_id: string
   camera_id: string
-  coverage: { processed_start_ms: number; processed_end_ms: number; observed_until_ms: number; config_status: string }
+  coverage: { processed_start_ms: number; processed_end_ms: number; observed_until_ms: number; config_status: string; config?: string }
   grid: { width: number; height: number; origin: string }
   window_from_ms: number
   included_until_ms: number

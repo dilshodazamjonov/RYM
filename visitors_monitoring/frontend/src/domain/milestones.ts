@@ -9,10 +9,9 @@ export interface Milestone {
 /** Markers for one table, derived from its events (never hardcoded times). */
 export function tableMilestones(timeline: Timeline, tableId: string | null): Milestone[] {
   if (!tableId) {
-    // Visitor-only runs: mark gate crossings (counter interactions would clutter the scrubber).
-    return timeline.events
-      .filter((e) => e.type === 'entered' || e.type === 'exited')
-      .map((e) => ({ atMs: e.ts_ms, label: e.type === 'entered' ? 'Entry' : 'Exit', tone: e.type === 'entered' ? 'good' : 'unknown' }))
+    // Visitor-only runs: mark entries only. Exits are low confidence and live in Details;
+    // counter visits would clutter the scrubber.
+    return timeline.events.filter((e) => e.type === 'entered').map((e) => ({ atMs: e.ts_ms, label: 'Entry', tone: 'good' }))
   }
   const out: Milestone[] = []
   for (const e of timeline.events) {

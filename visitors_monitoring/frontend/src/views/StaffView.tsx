@@ -3,6 +3,7 @@ import { DataGate } from '@/components/app/DataState'
 import { Legend, StatusFloor } from '@/components/app/FloorPanel'
 import { ReplayStrip } from '@/components/app/ReplayTransport'
 import { SharedSessionBar } from '@/components/app/SharedSessionBar'
+import { ScopeLine } from '@/components/app/ScopeLine'
 import { TaskQueue } from '@/components/app/TaskQueue'
 import { activeQueue } from '@/domain/projection'
 import { useSession } from '@/state/session'
@@ -30,7 +31,7 @@ export function StaffView() {
           <h1 className="text-[30px] leading-tight font-bold tracking-[-0.04em] text-balance sm:text-[34px]">Floor tasks</h1>
           <Subtitle />
         </div>
-        <p className="text-sm text-muted-foreground">{run ? `${run.siteLabel} · ${run.provenance.badge}` : ''}</p>
+        <ScopeLine view="staff" />
       </div>
       <ReplayStrip />
       <DataGate>
@@ -46,7 +47,7 @@ export function StaffView() {
           <section aria-labelledby="floor-title" className="flex flex-col gap-3 rounded-2xl border bg-card p-4 sm:p-5">
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="floor-title" className="text-[21px] font-bold tracking-[-0.02em]">
-                {run?.layout ? 'Dining room' : `Tables on camera ${run?.cameraId ?? ''}`}
+                {run?.layout ? 'Dining room' : 'Tables'}
               </h2>
               <p className="tnum text-sm text-muted-foreground">
                 {run?.tables.length ?? 0} tables{run?.layout ? ' · illustrative plan' : ' · schematic, not to scale'}

@@ -6,6 +6,8 @@ export interface MediaAvailability {
   offered: MediaEntry[]
   /** Catalog recordings that are not on this machine. */
   missing: MediaEntry[]
+  /** Files that exist on this machine (including fallbacks that are not offered). */
+  present: ReadonlySet<string>
   checking: boolean
 }
 
@@ -31,13 +33,15 @@ export function useMediaAvailability(media: MediaEntry[]): MediaAvailability {
     })
     return () => controller.abort()
   }, [key])
-  if (!key) return { offered: [], missing: [], checking: false }
-  if (found?.key !== key) return { offered: [], missing: [], checking: true }
-  return { ...splitMedia(media, found.present), checking: false }
+  if (!key) return { offered: [], missing: [], present: NONE, checking: false }
+  if (found?.key !== key) return { offered: [], missing: [], present: NONE, checking: true }
+  return { ...splitMedia(media, found.present), present: found.present, checking: false }
 }
 
 /** Which catalog recordings to offer, given the files present on this machine. */
-export function splitMedia(media: MediaEntry[], present: ReadonlySet<string>): Omit<MediaAvailability, 'checking'> {
+const NONE: ReadonlySet<string> = new Set()
+
+export function splitMedia(media: MediaEntry[], present: ReadonlySet<string>): Pick<MediaAvailability, 'offered' | 'missing'> {
   return {
     offered: media.filter((m) => present.has(m.file) && !(m.fallbackFor && present.has(m.fallbackFor))),
     missing: media.filter((m) => !present.has(m.file) && !m.fallbackFor),

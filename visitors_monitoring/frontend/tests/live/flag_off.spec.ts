@@ -14,3 +14,20 @@ test('flag-off API: shared actions are off, claims stay in this browser', async 
   // The only expected error is the capability probe's 404 on the flag-off API.
   expect(errors.filter((e) => !e.includes('404'))).toEqual([])
 })
+
+test('flag-off API: café Manager falls back to figures and layout, and says time spent is unavailable', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await page.goto('/?source=api&run=ve3_g421_cal_final_full&camera=G421#/manager')
+  await expect(page.getByTestId('kpi-entries')).toHaveAttribute('data-value', /^\d+$/, { timeout: 10_000 })
+  await expect(page.getByTestId('kpi-counter')).toHaveAttribute('data-value', /^\d+$/)
+  await expect(page.getByTestId('heat-unavailable')).toContainText('Time spent is not available here')
+  await expect(page.getByTestId('heat-cells')).toHaveCount(0)
+  // Simpler view: the layout and the selectable places still work.
+  await expect(page.getByTestId('cafe-layout')).toBeVisible()
+  await page.getByTestId('map-label-entrance').click()
+  await expect(page.getByTestId('kpi-entries')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('activity')).toBeVisible()
+  // The only expected errors are the 5B.2 capability probe's 404s.
+  expect(errors.filter((e) => !e.includes('404'))).toEqual([])
+})

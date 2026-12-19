@@ -19,13 +19,13 @@ function describe(e: OperationalEvent): { text: string; tone: 'check' | 'good' |
     case 'potential_location_issue':
       return { text: `${tableName(e.table_id)}: location review suggested`, tone: 'unknown' }
     case 'entered':
-      return { text: `Entry crossing${e.zone_id ? ` at ${e.zone_id}` : ''} (track ${e.track_id})`, tone: 'good' }
+      return { text: 'Entry at door', tone: 'good' }
     case 'exited':
-      return { text: `Exit crossing, low confidence${e.zone_id ? ` at ${e.zone_id}` : ''} (track ${e.track_id})`, tone: 'plain' }
+      return { text: 'Exit, low confidence', tone: 'plain' }
     case 'cashier_visited':
-      return { text: `Counter interaction, not a purchase (track ${e.track_id})`, tone: 'plain' }
+      return { text: 'Counter visit', tone: 'plain' }
     case 'track_lost':
-      return { text: `Track ${e.track_id} lost, not an exit`, tone: 'unknown' }
+      return { text: 'Tracking lost, not an exit', tone: 'unknown' }
   }
 }
 

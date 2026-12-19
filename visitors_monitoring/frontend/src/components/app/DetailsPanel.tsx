@@ -1,5 +1,9 @@
-import { catalogEntry } from '@/data/api/catalog'
+import { Film } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { catalogEntry, type MediaEntry } from '@/data/api/catalog'
+import { useMediaAvailability } from '@/data/api/useMediaAvailability'
 import { clockLabel } from '@/domain/format'
+import { requestFootage, useDetailsNotes } from '@/state/presentation'
 import { useSession } from '@/state/session'
 import { ApiBar, Diagnostics } from './DataState'
 import { SharedSessionBar } from './SharedSessionBar'
@@ -13,10 +17,59 @@ function Row({ term, children }: { term: string; children: React.ReactNode }) {
   )
 }
 
+const NO_MEDIA: MediaEntry[] = []
+
+/** Every verified recording of the run, including the older renders the presentation avoids. */
+function Recordings({ media }: { media: MediaEntry[] }) {
+  const { clock } = useSession()
+  const { present, checking } = useMediaAvailability(media)
+  const open = (m: MediaEntry) => {
+    if (clock.atMs < m.coverage[0] || clock.atMs >= m.coverage[1]) clock.seek(m.coverage[0])
+    requestFootage(m.file)
+    window.location.hash = '#/replay'
+  }
+  return (
+    <section aria-labelledby="d-media" className="flex flex-col gap-2" data-testid="details-recordings">
+      <h3 id="d-media" className="text-[15px] font-bold">
+        Recordings
+      </h3>
+      <ul className="flex flex-col gap-3">
+        {media.map((m) => (
+          <li key={m.file} className="flex flex-col gap-1 rounded-lg border p-3 text-sm" data-file={m.file}>
+            <span className="font-semibold">
+              {m.label}
+              {m.primary ? ' · default' : ''}
+            </span>
+            <span className="text-muted-foreground">
+              {m.file} · offset {m.offsetMs} ms · {clockLabel(m.coverage[0])}–{clockLabel(m.coverage[1])}
+            </span>
+            <span className="text-muted-foreground">{m.evidence}</span>
+            {m.conflictingCounters && (
+              <span className="font-semibold text-check" data-testid="conflict-warning">
+                Warning: {m.overlayNote}
+              </span>
+            )}
+            {checking ? null : present.has(m.file) ? (
+              <Button size="sm" variant="outline" className="self-start" onClick={() => open(m)}>
+                <Film data-icon="inline-start" />
+                Open in Replay
+              </Button>
+            ) : (
+              <span className="text-muted-foreground">Not on this machine.</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** Technical details kept out of the main screens: ids, counts, checks, diagnostics. */
 export function DetailsPanel() {
   const { run, sourceKind, analytics, shared, staffMode, clock } = useSession()
   const entry = catalogEntry(run?.runId)
+  const notes = useDetailsNotes()
+  const media = sourceKind === 'api' ? (entry?.media ?? NO_MEDIA) : NO_MEDIA
   return (
     <div className="flex flex-col gap-5 px-4 pb-6" data-testid="details-panel">
       <section aria-labelledby="d-source" className="flex flex-col gap-2">
@@ -24,7 +77,7 @@ export function DetailsPanel() {
           Data source
         </h3>
         <p className="text-sm text-muted-foreground">{run?.provenance.detail ?? 'No data loaded.'}</p>
-        {entry && <p className="text-sm text-muted-foreground">{entry.description}</p>}
+        {entry && entry.description !== run?.provenance.detail && <p className="text-sm text-muted-foreground">{entry.description}</p>}
         <dl className="divide-y">
           <Row term="Run">{run?.runId ?? '—'}</Row>
           <Row term="Camera">{run?.cameraId ?? '—'}</Row>
@@ -62,6 +115,28 @@ export function DetailsPanel() {
           <SharedSessionBar />
         </section>
       )}
+      {Object.entries(notes).map(([key, note]) => (
+        <section key={key} aria-labelledby={`d-note-${key}`} className="flex flex-col gap-2" data-testid={`details-note-${key}`}>
+          <h3 id={`d-note-${key}`} className="text-[15px] font-bold">
+            {note.title}
+          </h3>
+          <dl className="divide-y">
+            {note.rows.map(([term, value]) => (
+              <Row key={term} term={term}>
+                {value}
+              </Row>
+            ))}
+          </dl>
+          {note.lines && note.lines.length > 0 && (
+            <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+              {note.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      {media.length > 0 && <Recordings media={media} />}
       <section aria-labelledby="d-diag" className="flex flex-col gap-2">
         <h3 id="d-diag" className="text-[15px] font-bold">
           Diagnostics
