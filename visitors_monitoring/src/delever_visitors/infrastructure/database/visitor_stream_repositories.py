@@ -319,6 +319,43 @@ def build_heatmap_select(
     )
 
 
+def build_zone_located_select(
+    run_id: str, camera_id: str, *, from_ms: int, to_ms: int
+) -> Select[Any]:
+    """Located person-time per producer zone tag of bins fully inside [from_ms, to_ms].
+
+    A bin tagged with several zones counts in each of them (Stage 7: compared with zone
+    stays to show how much of a zone's dwell has a reliable floor position).
+    """
+    table = VISITOR_SPATIAL_BINS
+    zone = func.jsonb_array_elements_text(table.c.zones).label("zone")
+    inner = (
+        select(zone, table.c.weight_ms.label("weight_ms"))
+        .where(
+            table.c.run_id == run_id,
+            table.c.camera_id == camera_id,
+            table.c.bin_start_ts_ms >= from_ms,
+            table.c.bin_end_ts_ms <= to_ms,
+        )
+        .subquery("tagged")
+    )
+    columns: list[Any] = [inner.c.zone, func.sum(inner.c.weight_ms)]
+    return select(*columns).group_by(inner.c.zone).order_by(inner.c.zone)
+
+
+async def zone_located_ms(
+    session: AsyncSession, run_id: str, camera_id: str, *, from_ms: int, to_ms: int
+) -> dict[str, int]:
+    result = await session.execute(
+        build_zone_located_select(run_id, camera_id, from_ms=from_ms, to_ms=to_ms)
+    )
+    out: dict[str, int] = {}
+    for raw in result.all():
+        values: tuple[Any, ...] = tuple(raw)
+        out[str(values[0])] = int(values[1])
+    return out
+
+
 async def stream_cameras(session: AsyncSession, run_id: str) -> list[str]:
     table = VISITOR_STREAM_IMPORTS
     result = await session.execute(

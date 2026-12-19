@@ -5,8 +5,16 @@
  */
 import { ApiError, DEFAULT_API_BASE, type ApiOptions, type FetchLike } from './client'
 
-export type StaffActionType = 'acknowledge' | 'still_in_use'
-export type StaffStatus = 'not_open' | 'open_unassigned' | 'assigned' | 'review_requested' | 'resolved'
+export type StaffActionType = 'acknowledge' | 'still_in_use' | 'staff_completed'
+export type StaffStatus =
+  | 'not_open'
+  | 'open_unassigned'
+  | 'assigned'
+  | 'review_requested'
+  | 'staff_completed'
+  | 'verification_review'
+  | 'resolved'
+export type VerificationStatus = 'not_completed' | 'pending' | 'verified' | 'review_required' | 'unavailable' | 'camera_only'
 
 export interface ReplaySession {
   session_id: string
@@ -36,11 +44,64 @@ export interface StaffReview {
   [k: string]: unknown
 }
 
+/** Stage 7: "Mark as cleaned" by the assigned employee (replay time, unverified actor). */
+export interface Completion {
+  action_id: string
+  actor_id: string
+  actor_verified: boolean
+  completed_at_ms: number
+  verification_grace_ms: number
+  verification_due_at_ms: number
+}
+
+/** Stage 7: camera verification derived by the API at the board instant. */
+export interface Verification {
+  status: VerificationStatus
+  camera_state: string | null
+  verified_at_ms: number | null
+  due_at_ms: number | null
+  review_since_ms: number | null
+  completion_to_verification_ms: number | null
+  reason: string
+}
+
+export interface DurationStats {
+  count: number
+  mean_ms: number | null
+  median_ms: number | null
+  min_ms: number | null
+  max_ms: number | null
+}
+
+/** Stage 7 manager summary for one replay session at the board instant. */
+export interface WorkflowSummary {
+  as_of_ms: number
+  verification_grace_ms: number
+  alerts_opened: number
+  outstanding: number
+  unassigned: number
+  assigned: number
+  awaiting_verification: number
+  requiring_review: number
+  verification_unavailable: number
+  completions: { staff_completed: number; camera_verified_after_staff: number; staff_only_unverified: number; camera_only: number }
+  alert_to_claim: DurationStats
+  assignment_to_completion: DurationStats
+  completion_to_verification: DurationStats
+  alert_to_ready: DurationStats
+  dirty_to_ready: DurationStats
+  notes: string[]
+}
+
 export interface BoardIncident {
   incident: { incident_id: string; camera_id: string; table_id: string; status: string; opened_at_ms: number | null; elapsed_since_open_ms: number | null }
   staff_status: StaffStatus
   assignment: Assignment | null
+  /** Stage 7 fields; absent on an older API. */
+  assignment_active?: boolean
   staff_review: StaffReview | null
+  completion?: Completion | null
+  verification?: Verification
   visible_actions: number
   hidden_later_actions: number
 }
@@ -51,7 +112,15 @@ export interface StaffBoard {
   camera_id: string | null
   timeline: { as_of_ms: number }
   incidents: BoardIncident[]
+  /** Stage 7 (absent on an older API, which cannot store completions). */
+  active_assignments?: { actor_id: string; incident_id: string; camera_id: string; table_id: string; since_ms: number }[]
+  workflow?: WorkflowSummary
   actor_note: string
+}
+
+/** True when the board comes from an API that stores "Mark as cleaned" (Stage 7). */
+export function supportsCompletion(board: StaffBoard | null): boolean {
+  return !!board && isObject(board.workflow)
 }
 
 export interface ActionResult {
@@ -175,6 +244,11 @@ export async function postAction(req: ActionRequest, opts: ApiOptions & { timeou
   return body as unknown as ActionResult
 }
 
+function clock(ms: number): string {
+  const s = Math.floor(ms / 1000)
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
 /** Human message for a refused or failed write. */
 export function actionErrorMessage(e: unknown): string {
   if (!(e instanceof ApiError)) return 'The action failed.'
@@ -184,7 +258,13 @@ export function actionErrorMessage(e: unknown): string {
   if (reason === 'already_claimed') return `Already taken by ${who ?? 'another staff member'}.`
   if (reason === 'review_already_requested') return `Review was already requested${who ? ` by ${who}` : ''}.`
   if (reason === 'not_open') return 'The request is not open at this point of the replay.'
-  if (reason === 'already_resolved') return 'The camera has already confirmed this table clear.'
+  if (reason === 'already_resolved') {
+    const at = details && typeof details.resolved_at_ms === 'number' ? ` at ${clock(details.resolved_at_ms)}` : ''
+    return `The camera already confirmed this table clear${at}. The task is closed; nothing to mark.`
+  }
+  if (reason === 'not_assigned') return 'Take the task first; only an assigned task can be marked cleaned.'
+  if (reason === 'not_assignee') return `Assigned to ${who ?? 'another staff member'}; only they can mark it cleaned.`
+  if (reason === 'already_completed') return `Already marked cleaned${who ? ` by ${who}` : ''}.`
   if (reason === 'out_of_order') return 'A later action exists in this session. Start a clean session to replay from earlier.'
   if (e.code === 'idempotency_conflict') return 'This retry differs from the original request; it was not stored.'
   if (e.code === 'replay_session_not_found') return 'This shared session no longer exists. Start or join another one.'

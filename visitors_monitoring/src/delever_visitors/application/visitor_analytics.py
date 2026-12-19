@@ -44,6 +44,7 @@ from delever_visitors.infrastructure.database.visitor_stream_repositories import
     VisitorStreamRepository,
     spatial_totals,
     stream_cameras,
+    zone_located_ms,
 )
 
 DEFAULT_GRID_W: Final = 32
@@ -204,6 +205,7 @@ class VisitorAnalyticsService:
             available = "spatial_observations" in scope.imports
             cells: list[tuple[int, int, int, int]] = []
             total_ms = bins = check_ms = check_bins = 0
+            zone_ms: dict[str, int] = {}
             if available:
                 cells, total_ms, bins = await self._streams.heatmap_cells(
                     run_id,
@@ -214,6 +216,9 @@ class VisitorAnalyticsService:
                     grid_h=grid_h,
                 )
                 check_ms, check_bins = await spatial_totals(
+                    self._session, run_id, scope.camera_id, from_ms=from_ms, to_ms=as_of
+                )
+                zone_ms = await zone_located_ms(
                     self._session, run_id, scope.camera_id, from_ms=from_ms, to_ms=as_of
                 )
         bin_ms = scope.context.threshold("spatial", "bin_ms")
@@ -252,6 +257,9 @@ class VisitorAnalyticsService:
                 max((max(row) for row in grid), default=0.0) if grid is not None else None
             ),
             bins_included=bins,
+            zone_located_person_seconds=(
+                {zone: round(ms / 1000, 3) for zone, ms in zone_ms.items()} if available else None
+            ),
             mass_check=mass,
             filters=list(HEATMAP_FILTERS),
             availability=scope.availability,

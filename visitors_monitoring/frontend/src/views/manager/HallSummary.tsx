@@ -1,6 +1,7 @@
 import { AlarmClock, Armchair, BellRing, Sparkles } from 'lucide-react'
 import { SeatingUse } from '@/components/app/SeatingUse'
 import { StatCard, StatRow } from '@/components/app/StatCard'
+import { WorkflowPanel } from '@/components/app/WorkflowPanel'
 import { clockLabel, durationLabel, tableName } from '@/domain/format'
 import { useSession } from '@/state/session'
 
@@ -70,6 +71,7 @@ export function HallSummary() {
           caption="Share of reliably observed time; unknown time excluded"
         />
       </StatRow>
+      <WorkflowPanel />
       <div className="grid gap-4 lg:grid-cols-[6fr_5fr] [&>*]:min-w-0">
         <section aria-labelledby="requests-title" className="flex flex-col gap-3 rounded-2xl border bg-card p-5">
           <h2 id="requests-title" className="text-[21px] font-bold tracking-[-0.02em]">

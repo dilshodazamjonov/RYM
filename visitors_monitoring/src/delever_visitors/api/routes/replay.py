@@ -107,10 +107,12 @@ async def add_action(
     service: ReplayServiceDep,
     response: Response,
 ) -> ActionResult:
-    """Record `acknowledge` ("I'll take it") or `still_in_use` ("Still in use").
+    """Record `acknowledge` ("I'll take it"), `still_in_use` ("Still in use") or
+    `staff_completed` ("Mark as cleaned", Stage 7: the claiming actor only).
 
-    Neither action resolves the incident or marks a table clean. 201 for a new
-    action, 200 for a retry with the same `idempotency_key` and payload.
+    No action resolves the incident or marks a table clean on the camera's behalf: a
+    completion closes the employee's assignment, and camera verification stays separate.
+    201 for a new action, 200 for a retry with the same `idempotency_key` and payload.
     """
     result, created = await service.apply_action(run_id, incident_id, body)
     if not created:

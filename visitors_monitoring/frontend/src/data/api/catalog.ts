@@ -146,6 +146,15 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
     coverageEvidence: 'Synthetic report.json: processed coverage 0–180 000 ms.',
   },
   {
+    runId: 'syn_s7_workflow',
+    cameraId: 'hall',
+    label: 'Cleaning test · Synthetic',
+    kind: 'tables',
+    synthetic: true,
+    description:
+      'Synthetic Stage 7 regression timeline (tests/fixtures/stage7): a camera dropout after the alert (T21), a camera confirmation before staff completion (T22) and a table the camera never confirms (T23). Hand-written, not CV output, no footage.',
+  },
+  {
     runId: 've3_g421_cal_final_full',
     cameraId: 'G421',
     label: 'Café calibration · Recorded',

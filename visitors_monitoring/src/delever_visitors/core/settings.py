@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     # applied to `cleaning_opened` events already emitted by the table pipeline,
     # which owns its own timer (its sample config uses 60 000 ms).
     cleaning_alert_delay_ms: int = Field(default=30_000, ge=1_000, le=3_600_000)
+    # Stage 7: after a staff "Mark as cleaned", how long the camera may keep reporting the
+    # table as not clear before a review request appears. Stored with each completion, so a
+    # later change never rewrites earlier completions.
+    cleaning_verification_grace_ms: int = Field(default=30_000, ge=0, le=3_600_000)
 
     # --- Recorded playback -------------------------------------------------------
     playback_speeds: tuple[PlaybackSpeed, ...] = (1.0, 2.0, 5.0, 10.0)

@@ -24,11 +24,30 @@ export const TONE_SVG: Record<Tone, [string, string, string]> = {
 }
 
 export function incidentTone(status: IncidentStatus): Tone {
-  return status === 'open' ? 'check' : status === 'acknowledged' ? 'progress' : status === 'review' ? 'review' : 'good'
+  switch (status) {
+    case 'open':
+    case 'verify_review':
+      return 'check'
+    case 'acknowledged':
+      return 'progress'
+    case 'review':
+      return 'review'
+    default:
+      return 'good' // completed (waiting for the camera) and resolved
+  }
 }
 
 export function incidentLabel(incident: IncidentView, me: string | null = null): string {
-  if (incident.status === 'resolved') return 'Cleared, camera confirmed'
+  const you = (who: string | null) => (who ? `${who}${me && who === me ? ' (you)' : ''}` : 'You')
+  if (incident.status === 'resolved') {
+    return incident.completedAtMs !== null ? `Cleaned by ${you(incident.completedBy)} · camera verified` : 'Cleared, camera confirmed'
+  }
+  if (incident.status === 'verify_review') return 'Review: camera still sees it uncleared'
+  if (incident.status === 'completed') {
+    return incident.verification === 'unavailable'
+      ? `Cleaned by ${you(incident.completedBy)} · camera can't verify`
+      : `Cleaned by ${you(incident.completedBy)} · waiting for camera`
+  }
   if (incident.status === 'review')
     return incident.reviewSource === 'review_needed' ? 'Review: guests sat before clearing' : 'Review: still in use'
   if (incident.status === 'acknowledged') {

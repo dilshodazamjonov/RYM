@@ -28,7 +28,7 @@ export function DoorReplay() {
   const camera = avail.offered.find((m) => m.primary) ?? null
   const [attached, setAttached] = useState<{ key: string; footage: Footage } | null>(null)
   const footage = attached?.key === runKey ? attached.footage : null
-  const [layer, setLayer] = useState<MapLayer>('heatmap')
+  const [layer, setLayer] = useState<MapLayer>('traffic')
   const [focus, setFocus] = useState<Focus>(null)
   const [wanted, setWanted] = useState<string | null>(() => takeFootageRequest())
   useEffect(() => onFootageRequest(() => setWanted(takeFootageRequest())), [])
@@ -107,7 +107,7 @@ export function DoorReplay() {
               target={target}
               onDetach={() => {
                 setAttached(null)
-                setLayer('heatmap')
+                setLayer('traffic')
               }}
             />
           </div>
@@ -124,6 +124,7 @@ export function DoorReplay() {
             cameraMissing={!camera && avail.missing.length > 0}
             atMs={atMs}
             onWatch={camera ? watch : undefined}
+            counterVisits={cam?.cashier_visit_events ?? null}
             compact
           />
         )}

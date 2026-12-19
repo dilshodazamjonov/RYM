@@ -187,11 +187,20 @@ class IncidentActionRecord(Base):
 
     __tablename__ = "incident_actions"
     __table_args__ = (
-        CheckConstraint("action_type IN ('acknowledge', 'still_in_use')", name="action_type_valid"),
+        CheckConstraint(
+            "action_type IN ('acknowledge', 'still_in_use', 'staff_completed')",
+            name="action_type_valid",
+        ),
         CheckConstraint("recording_ts_ms >= 0", name="recording_ts_ms_non_negative"),
+        # Stage 7: a completion stores the camera grace period in force; nothing else does.
+        CheckConstraint(
+            "(action_type = 'staff_completed') = (verification_grace_ms IS NOT NULL) "
+            "AND (verification_grace_ms IS NULL OR verification_grace_ms >= 0)",
+            name="verification_grace_ms_valid",
+        ),
         # A retried request (same key) finds its earlier result.
         UniqueConstraint("session_id", "idempotency_key", name="uq_incident_actions_idempotency"),
-        # At most one claim and one review request per incident and session.
+        # At most one claim, one review request and one completion per incident and session.
         UniqueConstraint(
             "session_id", "camera_id", "incident_id", "action_type", name="uq_incident_actions_once"
         ),
@@ -220,6 +229,7 @@ class IncidentActionRecord(Base):
     request_fingerprint: Mapped[str] = mapped_column(String(64))
     note: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    verification_grace_ms: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class RunMediaRecord(Base):

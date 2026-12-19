@@ -252,8 +252,9 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     return api(request, `/api/v1/runs/${D}/analytics/heatmap?as_of_ms=${asOf}&from_ms=0&grid_w=32&grid_h=18&camera_id=G421`)
   }
   /**
-   * The map draws exactly the API's non-empty cells for the same instant, on its grid, except the
-   * cells whose centre lies inside the service counter (x < 0.18, y >= 0.6): a drawing mask only.
+   * Time spent (Stage 7): the map's smooth field is built from exactly the API's grid for the same
+   * instant, with the cells whose centre lies inside the service counter (x < 0.18, y >= 0.6)
+   * zeroed as a drawing mask only. Traffic shows the API's qualified counter stays on the counter.
    */
   async function expectMapMatchesApi(page: Page, request: APIRequestContext, asOf: number) {
     const h = await heatAt(request, asOf)
@@ -267,19 +268,24 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
         if ((c + 0.5) / 32 < 0.18 && (r + 0.5) / 18 >= 0.6) masked += 1
       }),
     )
-    const cells = page.getByTestId('heat-cells')
+    expect(nonEmpty).toBeGreaterThan(masked)
+    if ((await page.getByTestId('cafe-map').getAttribute('data-layer')) !== 'time') await page.getByTestId('layer-time').click()
+    const cells = page.getByTestId('heat-field')
     await expect(cells).toHaveAttribute('data-total', String(h.total_person_seconds), { timeout: 10_000 })
     await expect(cells).toHaveAttribute('data-grid', '32x18')
     await expect(cells).toHaveAttribute('data-masked', String(masked))
-    await expect(cells.locator('rect')).toHaveCount(nonEmpty - masked)
     await expect(page.getByTestId('heatmap-scope')).toContainText(`00:00–${clock(asOf)}`)
+    // The map's counter figure is the counter visit events at the same instant (the card's figure).
+    await expect(page.getByTestId('map-counter-visits')).toHaveText(String((await visitorsAt(request, asOf)).cashier_visit_events))
+    await page.getByTestId('layer-traffic').click()
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'traffic')
   }
   const clock = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
   async function figures(page: Page): Promise<[string | null, string | null]> {
     return [await page.getByTestId('kpi-entries').getAttribute('data-value'), await page.getByTestId('kpi-counter').getAttribute('data-value')]
   }
 
-  test('direct Manager visit: full period, heatmap over the café layout, plain business wording', async ({ page, request }) => {
+  test('direct Manager visit: full period, traffic over the café layout, plain business wording', async ({ page, request }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
@@ -289,13 +295,17 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     await expect.poll(() => figures(page)).toEqual(['2', '11'])
     await expect(page.getByTestId('kpi-entries')).toContainText('Right entrance')
     await expect(page.getByTestId('kpi-counter')).toContainText('Includes repeat visits')
-    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'heatmap')
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'traffic')
     await expect(page.getByTestId('cafe-layout')).toBeVisible()
     await expect(page.getByText('Approximate café layout')).toBeVisible()
+    await expect(page.getByText('Fewer visits', { exact: true })).toBeVisible()
+    await expect(page.getByText('More visits', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('map-note')).toContainText('not unique customers')
+    await expect(page.getByTestId('map-counter')).toBeVisible()
+    await page.getByTestId('layer-time').click()
     await expect(page.getByText('Less time', { exact: true })).toBeVisible()
     await expect(page.getByText('More time', { exact: true })).toBeVisible()
     await expect(page.getByTestId('map-note')).toContainText('The staff side of the counter is hidden.')
-    await expect(page.getByTestId('map-counter')).toBeVisible()
     await expectMapMatchesApi(page, request, 300000)
     // Latest five relevant events, newest first, plus Show all.
     const items = page.getByTestId('activity-list').locator('li')
@@ -343,6 +353,7 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     await expect.poll(() => figures(page)).toEqual(['0', '7'])
     await expectMapMatchesApi(page, request, 170000)
     // At 00:00 the figures are a real zero, not missing data.
+    await slider.focus() // the map check above switched views with the mouse
     await page.keyboard.press('Home')
     await expect(page.getByTestId('sync-status')).toHaveAttribute('data-as-of', '0', { timeout: 10_000 })
     await expect.poll(() => figures(page)).toEqual(['0', '0'])
@@ -375,7 +386,7 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     await expect(items).toHaveCount(13)
   })
 
-  test('Heatmap, Layout and Camera views keep the playhead and session', async ({ page }) => {
+  test('Traffic, Time spent and Camera views keep the playhead and session', async ({ page }) => {
     await openAt(page, 182000, 'manager', undefined, D, 'G421')
     const url = new URL(page.url())
     await page.getByRole('radio', { name: 'Camera' }).click()
@@ -388,16 +399,18 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     for (const k of ['run', 'camera', 'source']) expect(new URL(page.url()).searchParams.get(k)).toBe(url.searchParams.get(k))
     await page.screenshot({ path: `${SHOTS}/6d_manager_camera_182s.png` })
     // Outside the clip the camera layer says so and offers to go there.
-    await page.getByRole('radio', { name: 'Heatmap' }).click()
+    await page.getByRole('radio', { name: 'Time spent' }).click()
     await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
-    await expect(page.getByTestId('heat-cells')).toBeVisible()
+    await expect(page.getByTestId('heat-field')).toBeVisible()
     await expect(page.getByTestId('map-counter')).toBeVisible()
-    await page.getByRole('radio', { name: 'Layout' }).click()
-    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'layout')
-    await expect(page.getByTestId('heat-cells')).toHaveCount(0)
+    expect(new URL(page.url()).searchParams.get('layer')).toBe('time')
+    await page.getByRole('radio', { name: 'Traffic' }).click()
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'traffic')
+    await expect(page.getByTestId('heat-field')).toHaveCount(0)
+    await expect(page.getByTestId('traffic-areas')).toBeVisible()
     await expect(page.getByTestId('cafe-layout')).toBeVisible()
     await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
-    await page.getByRole('radio', { name: 'Heatmap' }).click()
+    expect(new URL(page.url()).searchParams.get('layer')).toBeNull()
     await openAt(page, 60000, 'manager', undefined, D, 'G421')
     await page.getByRole('radio', { name: 'Camera' }).click()
     await expect(page.getByTestId('camera-unavailable')).toContainText('covers 02:52–03:50 only')
@@ -447,11 +460,11 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
       const ctx = await browser.newContext({ viewport: { width: w, height: hgt } })
       const page = await ctx.newPage()
       await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
-      await expect(page.getByTestId('heat-cells')).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByTestId('traffic-areas')).toBeVisible({ timeout: 15_000 })
       const frame = (await page.getByTestId('map-frame').boundingBox())!
       // Inner box (inside the 1 px border): the SVG, heat grid and labels share it exactly.
       const inner = await page.getByTestId('map-frame').evaluate((el) => ({ w: el.clientWidth, h: el.clientHeight }))
-      const svg = (await page.getByTestId('map-frame').locator('svg').boundingBox())!
+      const svg = (await page.getByTestId('map-frame').locator('svg[role="img"]').boundingBox())!
       expect(Math.abs(inner.w / inner.h - 1920 / 1072)).toBeLessThan(0.01)
       expect(Math.abs(svg.width - inner.w) + Math.abs(svg.height - inner.h)).toBeLessThan(1)
       for (const id of ['entrance', 'counter']) {

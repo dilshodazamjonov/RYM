@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { FlaskConical } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { CafeMap, type Focus, type MapLayer } from '@/components/app/CafeMap'
+import { parseMapLayer } from '@/components/app/mapLayer'
 import { ActivityList, VisitorCards } from '@/components/app/VisitorActivity'
 import { catalogEntry } from '@/data/api/catalog'
 import { cameraAt } from '@/data/api/analytics'
@@ -9,6 +10,7 @@ import { metricName } from '@/data/api/snapshotMetrics'
 import { useHeatmap } from '@/data/api/useHeatmap'
 import { useMediaAvailability } from '@/data/api/useMediaAvailability'
 import { counterMaskSummary, layoutFor } from '@/data/layouts/g421'
+import { zoneRows } from '@/domain/zoneTraffic'
 import { isVisitorEvent } from '@/domain/events'
 import { clockLabel } from '@/domain/format'
 import { requestFootage, setDetailsNote } from '@/state/presentation'
@@ -17,8 +19,7 @@ import { useSession } from '@/state/session'
 const NO_MEDIA: never[] = []
 
 function urlLayer(): MapLayer {
-  const v = new URLSearchParams(window.location.search).get('layer')
-  return v === 'camera' || v === 'layout' ? v : 'heatmap'
+  return parseMapLayer(new URLSearchParams(window.location.search).get('layer'))
 }
 
 /** Keeps the map layer in the URL without touching the playhead (t), session or run. */
@@ -26,7 +27,7 @@ function useMapLayer(): [MapLayer, (l: MapLayer) => void] {
   const [layer, setLayer] = useState<MapLayer>(urlLayer)
   const set = (l: MapLayer) => {
     const url = new URL(window.location.href)
-    if (l === 'heatmap') url.searchParams.delete('layer')
+    if (l === 'traffic') url.searchParams.delete('layer')
     else url.searchParams.set('layer', l)
     window.history.replaceState(null, '', url)
     setLayer(l)
@@ -51,6 +52,7 @@ export default function DoorSummary() {
   const layout = layoutFor(entry?.layout, run?.cameraId, heat.heatmap?.coverage.config)
   const cam = snap && run ? cameraAt(snap, run.cameraId, run.timeline.events.some(isVisitorEvent)) : undefined
   const h = heat.heatmap
+  const j = heat.journeys
 
   // Technical detail for the Details panel only.
   useEffect(() => {
@@ -109,10 +111,40 @@ export default function DoorSummary() {
         : null,
     )
   }, [run, snap, cam, h, entry, layout])
+  useEffect(() => {
+    if (!j) {
+      setDetailsNote('traffic', null)
+      return
+    }
+    const rows = zoneRows(j, h, layout !== null, cam?.cashier_visit_events ?? null)
+    const fmt = (ms: number) => `${(ms / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })} s`
+    setDetailsNote('traffic', {
+      title: 'Visits and coverage by area (raw)',
+      rows: [
+        ...rows.map((r): [string, string] => [
+          r.label,
+          `${r.visits} qualified stays · ${r.trackerIds} tracker identities · dwell ${fmt(r.dwellMs)}${
+            r.locatedMs === null ? '' : ` · located ${fmt(r.locatedMs)}${r.locatedShare === null ? '' : ` (${Math.round(r.locatedShare * 100)}%)`}`
+          }`,
+        ]),
+        ...j.zones
+          .filter((z) => !rows.some((r) => r.zoneId === z.zone_id))
+          .map((z): [string, string] => [`${z.zone_id} (diagnostic)`, `${z.qualified_stays} stays · ${z.tracker_identities} tracker identities · not shown on the map`]),
+        ['As of', clockLabel(j.timeline.as_of_ms)],
+      ],
+      lines: [
+        'Traffic counts the API’s qualified zone stays (journeys endpoint): a stay counts once it lasted 3 s at the counter, 2 s elsewhere. Repeat visits count again; tracker identities are not people.',
+        'The service counter uses its counter visit events instead (as the Counter visits card does). The producer dates each at the start of the stay, so during the replay it can lead the qualified-stay count by one for up to 3 s; over the whole recording both are equal.',
+        'Located time is the part of the dwell with a reliable floor position (the heatmap’s spatial bins tagged with the zone). Boxes cut off at the frame edge still count as counter presence but have no floor position, so they are not drawn. No position is invented for them.',
+        'The queue zone is a diagnostic (queue size was underestimated in the Stage 4C evaluation) and is not shown as a business area.',
+      ],
+    })
+  }, [j, h, layout, cam])
   useEffect(
     () => () => {
       setDetailsNote('visitors', null)
       setDetailsNote('heatmap', null)
+      setDetailsNote('traffic', null)
     },
     [],
   )
@@ -160,6 +192,7 @@ export default function DoorSummary() {
             cameraMissing={!camera && media.missing.length > 0}
             atMs={managerAtMs}
             onWatch={camera ? watch : undefined}
+            counterVisits={cam?.cashier_visit_events ?? null}
           />
         </div>
         <div className="flex flex-col gap-4 lg:col-start-1 lg:row-start-2">

@@ -9,6 +9,7 @@ import { SeatingUse } from '@/components/app/SeatingUse'
 import { useSession } from '@/state/session'
 import { ScopeLine } from '@/components/app/ScopeLine'
 import { HallSummary } from '@/views/manager/HallSummary'
+import { WorkflowPanel } from '@/components/app/WorkflowPanel'
 
 // ECharts is only needed here; load it on demand to keep the first load small.
 const ArrivalsPanel = lazy(() => import('@/components/app/ArrivalsChart').then((m) => ({ default: m.ArrivalsPanel })))
@@ -42,6 +43,7 @@ export function ManagerView() {
         ) : (
           <>
             <KpiStrip />
+            {run?.tables.length ? <WorkflowPanel /> : null}
             <div className="grid gap-4 lg:grid-cols-[6fr_5fr] [&>*]:min-w-0">
               <Suspense fallback={<Skeleton className="h-[420px] rounded-2xl" />}>
                 <ArrivalsPanel />

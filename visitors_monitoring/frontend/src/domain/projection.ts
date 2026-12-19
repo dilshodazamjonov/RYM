@@ -16,7 +16,10 @@ import {
 } from './events'
 import { countAtOrBefore, type Diagnostic, type Timeline } from './timeline'
 
-export type StaffActionKind = 'acknowledge' | 'still_in_use'
+export type StaffActionKind = 'acknowledge' | 'still_in_use' | 'staff_completed'
+
+/** Default camera grace period after "Mark as cleaned" for browser-local replays (the API stores its own). */
+export const DEFAULT_VERIFICATION_GRACE_MS = 30_000
 
 /** A local, demo-only staff interaction placed on the replay timeline. */
 export interface StaffAction {
@@ -28,9 +31,20 @@ export interface StaffAction {
   actor?: string
   /** True when the action is confirmed by the shared API session, false when browser-local. */
   shared?: boolean
+  /** staff_completed only: camera grace period stored with the completion. */
+  graceMs?: number
 }
 
-export type IncidentStatus = 'open' | 'acknowledged' | 'review' | 'resolved'
+/**
+ * open: alert, nobody assigned · acknowledged: assigned · review: "Still in use" or the
+ * pipeline's review_needed · completed: staff marked it cleaned, the camera has not confirmed
+ * yet (or cannot see the table) · verify_review: marked cleaned but the camera still reports
+ * it not clear after the grace period · resolved: the camera confirmed a clear surface.
+ */
+export type IncidentStatus = 'open' | 'acknowledged' | 'review' | 'completed' | 'verify_review' | 'resolved'
+
+/** Camera verification of a staff completion, derived at the playhead (never stored). */
+export type Verification = 'not_completed' | 'pending' | 'verified' | 'review_required' | 'unavailable' | 'camera_only'
 
 export type IncidentHistoryKind =
   | 'opened'
@@ -40,6 +54,8 @@ export type IncidentHistoryKind =
   | 'camera_lost'
   | 'camera_restored'
   | 'resolved'
+  | 'completed'
+  | 'verification_review'
 
 export interface IncidentHistoryEntry {
   atMs: number
@@ -71,6 +87,19 @@ export interface IncidentView {
   reportedResolvedDurationMs: number | null
   /** Table state is unknown right now (e.g. camera dropout). */
   cameraUnavailable: boolean
+  /** Start of the occupied state that preceded the dirty state, if observed. */
+  occupiedSinceMs: number | null
+  /** Start of the dirty state covering the alert, if observed. */
+  dirtySinceMs: number | null
+  /** Staff "Mark as cleaned" (replay time), its unverified actor and grace period. */
+  completedAtMs: number | null
+  completedBy: string | null
+  verificationGraceMs: number | null
+  verification: Verification
+  /** completedAtMs + grace; a review is raised when the camera has not confirmed by then. */
+  verificationDueAtMs: number | null
+  /** When a verification review became required (kept after a late camera confirmation). */
+  reviewSinceMs: number | null
   history: IncidentHistoryEntry[]
   hasDiagnostics: boolean
 }
@@ -89,6 +118,8 @@ export interface TableView {
   observedMs: number
   occupiedMs: number
   dirtySinceMs: number | null
+  /** Start of the latest occupied state (kept through the following dirty state). */
+  lastOccupiedSinceMs: number | null
 }
 
 export interface Projection {
@@ -101,6 +132,8 @@ export interface Projection {
 
 interface TableAccumulator extends TableView {
   segmentStart: number | null
+  /** False when the current dirty state began at the table's first observation. */
+  dirtyStartObserved: boolean
 }
 
 function emptyTable(runId: string, cameraId: string, tableId: string): TableAccumulator {
@@ -116,7 +149,9 @@ function emptyTable(runId: string, cameraId: string, tableId: string): TableAccu
     observedMs: 0,
     occupiedMs: 0,
     dirtySinceMs: null,
+    lastOccupiedSinceMs: null,
     segmentStart: null,
+    dirtyStartObserved: false,
   }
 }
 
@@ -165,12 +200,17 @@ export function project(
     if (event.type === 'table_state') {
       closeSegment(table, event.ts_ms)
       const wasUnknown = table.state === 'unknown' && table.sinceMs !== null
+      const firstObservation = table.sinceMs === null
       table.state = event.state
       table.sinceMs = event.ts_ms
       table.reason = event.reason ?? null
       table.segmentStart = event.ts_ms
-      if (event.state === 'dirty') table.dirtySinceMs = event.ts_ms
+      if (event.state === 'dirty') {
+        table.dirtySinceMs = event.ts_ms
+        table.dirtyStartObserved = !firstObservation
+      }
       else if (event.state !== 'unknown') table.dirtySinceMs = null
+      if (event.state === 'occupied') table.lastOccupiedSinceMs = event.ts_ms
       const open = table.openIncidentKey ? incidents.get(table.openIncidentKey) : undefined
       if (open) {
         if (event.state === 'unknown') open.history.push({ atMs: event.ts_ms, kind: 'camera_lost', local: false })
@@ -186,6 +226,11 @@ export function project(
       if (existing) continue // same incident id opened twice: keep the first
       const incident = openIncident(event, key)
       incident.dirtySinceAtOpen = table.dirtySinceMs
+      incident.dirtySinceMs = table.dirtyStartObserved ? table.dirtySinceMs : null
+      incident.occupiedSinceMs =
+        table.lastOccupiedSinceMs !== null && (table.dirtySinceMs === null || table.lastOccupiedSinceMs <= table.dirtySinceMs)
+          ? table.lastOccupiedSinceMs
+          : null
       if (table.dirtySinceMs !== null) {
         const observed = event.ts_ms - table.dirtySinceMs
         if (observed !== event.duration_ms) {
@@ -268,20 +313,28 @@ export function project(
     const incident = incidents.get(action.incidentKey)
     if (!incident || action.atMs < incident.openedAtMs) continue
     if (incident.resolvedAtMs !== null && action.atMs >= incident.resolvedAtMs) continue
+    if (incident.completedAtMs !== null) continue // a completion is final for staff actions
     if (action.kind === 'acknowledge') {
+      if (incident.acknowledgedAtMs !== null) continue // one claim per incident
       incident.acknowledgedAtMs = action.atMs
       incident.acknowledgedBy = action.actor ?? null
       if (incident.reviewSource === 'staff') {
         incident.reviewSource = null
         incident.reviewAtMs = null
       }
+    } else if (action.kind === 'staff_completed') {
+      // Only an assigned task can be marked cleaned (the API also checks the actor).
+      if (incident.acknowledgedAtMs === null) continue
+      incident.completedAtMs = action.atMs
+      incident.completedBy = action.actor ?? incident.acknowledgedBy
+      incident.verificationGraceMs = action.graceMs ?? DEFAULT_VERIFICATION_GRACE_MS
     } else if (incident.reviewSource !== 'review_needed') {
       incident.reviewSource = 'staff'
       incident.reviewAtMs = action.atMs
     }
     incident.history.push({
       atMs: action.atMs,
-      kind: action.kind === 'acknowledge' ? 'acknowledged' : 'still_in_use',
+      kind: action.kind === 'acknowledge' ? 'acknowledged' : action.kind === 'staff_completed' ? 'completed' : 'still_in_use',
       local: !action.shared,
       actor: action.actor,
     })
@@ -291,14 +344,26 @@ export function project(
   for (const incident of incidents.values()) {
     const owner = tables.get(tableKey(incident.runId, incident.cameraId, incident.tableId))
     incident.cameraUnavailable = incident.resolvedAtMs === null && owner?.state === 'unknown'
+    const cameraState = owner && owner.sinceMs !== null ? owner.state : null
+    const v = verificationAt(incident, cameraState, atMs)
+    incident.verification = v.verification
+    incident.verificationDueAtMs = v.dueAtMs
+    incident.reviewSinceMs = v.reviewSinceMs
+    if (v.reviewSinceMs !== null && v.reviewSinceMs <= atMs) {
+      incident.history.push({ atMs: v.reviewSinceMs, kind: 'verification_review', local: false })
+    }
     incident.status =
       incident.resolvedAtMs !== null
         ? 'resolved'
-        : incident.reviewSource !== null
-          ? 'review'
-          : incident.acknowledgedAtMs !== null
-            ? 'acknowledged'
-            : 'open'
+        : v.verification === 'review_required'
+          ? 'verify_review'
+          : incident.completedAtMs !== null
+            ? 'completed'
+            : incident.reviewSource !== null
+              ? 'review'
+              : incident.acknowledgedAtMs !== null
+                ? 'acknowledged'
+                : 'open'
     incident.history.sort((a, b) => a.atMs - b.atMs)
     const { dirtySinceAtOpen: _unused, ...view } = incident
     void _unused
@@ -307,8 +372,9 @@ export function project(
   views.sort((a, b) => a.openedAtMs - b.openedAtMs || (a.incidentId < b.incidentId ? -1 : 1))
 
   const tableViews = new Map<string, TableView>()
-  for (const [key, { segmentStart: _s, ...view }] of tables) {
+  for (const [key, { segmentStart: _s, dirtyStartObserved: _d, ...view }] of tables) {
     void _s
+    void _d
     tableViews.set(key, view)
   }
   return { atMs, appliedCount: applied, tables: tableViews, incidents: views, diagnostics }
@@ -316,6 +382,28 @@ export function project(
 
 interface MutableIncident extends IncidentView {
   dirtySinceAtOpen: number | null
+}
+
+/**
+ * Camera verification of a staff completion at `atMs` (same rules as the backend's
+ * domain.cleaning_workflow): camera confirmation wins; an unseen table makes verification
+ * unavailable without raising a review; otherwise a review is due after the grace period.
+ */
+export function verificationAt(
+  incident: Pick<IncidentView, 'completedAtMs' | 'verificationGraceMs' | 'resolvedAtMs'>,
+  cameraState: TableState | null,
+  atMs: number,
+): { verification: Verification; dueAtMs: number | null; reviewSinceMs: number | null } {
+  const { completedAtMs, resolvedAtMs } = incident
+  if (completedAtMs === null) {
+    return { verification: resolvedAtMs !== null ? 'camera_only' : 'not_completed', dueAtMs: null, reviewSinceMs: null }
+  }
+  const due = completedAtMs + (incident.verificationGraceMs ?? DEFAULT_VERIFICATION_GRACE_MS)
+  if (resolvedAtMs !== null) return { verification: 'verified', dueAtMs: due, reviewSinceMs: resolvedAtMs > due ? due : null }
+  if (cameraState === null || cameraState === 'unknown') return { verification: 'unavailable', dueAtMs: due, reviewSinceMs: null }
+  // A table the camera already sees as clear waits for the pipeline's confirmation; no review.
+  if (atMs < due || cameraState === 'clear') return { verification: 'pending', dueAtMs: due, reviewSinceMs: null }
+  return { verification: 'review_required', dueAtMs: due, reviewSinceMs: due }
 }
 
 function openIncident(event: CleaningOpenedEvent, key: string): MutableIncident {
@@ -336,15 +424,26 @@ function openIncident(event: CleaningOpenedEvent, key: string): MutableIncident 
     resolvedAtMs: null,
     reportedResolvedDurationMs: null,
     cameraUnavailable: false,
+    occupiedSinceMs: null,
+    dirtySinceMs: null,
+    completedAtMs: null,
+    completedBy: null,
+    verificationGraceMs: null,
+    verification: 'not_completed',
+    verificationDueAtMs: null,
+    reviewSinceMs: null,
     history: [{ atMs: event.ts_ms, kind: 'opened', local: false }],
     hasDiagnostics: false,
     dirtySinceAtOpen: null,
   }
 }
 
-/** Active queue order: oldest unclaimed first, then acknowledged, then review. */
+/**
+ * Active queue order: oldest unclaimed first, then camera reviews after a completion, then
+ * assigned, then "still in use" reviews, then completed tasks waiting for the camera.
+ */
 export function activeQueue(incidents: readonly IncidentView[]): IncidentView[] {
-  const rank: Record<IncidentStatus, number> = { open: 0, acknowledged: 1, review: 2, resolved: 3 }
+  const rank: Record<IncidentStatus, number> = { open: 0, verify_review: 1, acknowledged: 2, review: 3, completed: 4, resolved: 5 }
   return incidents
     .filter((i) => i.status !== 'resolved')
     .sort((a, b) => rank[a.status] - rank[b.status] || a.openedAtMs - b.openedAtMs)

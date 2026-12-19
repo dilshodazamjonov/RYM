@@ -1,4 +1,4 @@
-import { Check, Clock3, EyeOff, Hand, ScanEye, SearchCheck } from 'lucide-react'
+import { Check, CheckCheck, Clock3, EyeOff, Hand, ScanEye, SearchCheck, TriangleAlert } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -8,6 +8,7 @@ import type { TableMeta } from '@/data/types'
 import { clockLabel, durationLabel, tableName, tableNumber } from '@/domain/format'
 import { activeQueue, resolvedHistory, type IncidentHistoryKind, type IncidentView } from '@/domain/projection'
 import { useSession } from '@/state/session'
+import { CleaningSteps } from './CleaningSteps'
 import { incidentLabel, incidentTone, TONE_CLASSES } from './status'
 
 const HISTORY_LABEL: Record<IncidentHistoryKind, string> = {
@@ -18,6 +19,8 @@ const HISTORY_LABEL: Record<IncidentHistoryKind, string> = {
   camera_lost: 'Camera view lost',
   camera_restored: 'Camera view restored',
   resolved: 'Camera confirmed a clear surface',
+  completed: 'Marked cleaned',
+  verification_review: 'Camera still sees it uncleared · review requested',
 }
 
 /** One line saying where staff actions go. */
@@ -60,6 +63,15 @@ function TaskCard({
   const notice = staffMode === 'shared' ? shared.notice[incident.incidentId] : undefined
   const sending = pendingAction?.state === 'sending'
   const canAct = staffMode === 'local' || staffMode === 'shared'
+  const me = staffMode === 'shared' ? shared.actorId : null
+  // "Mark as cleaned": the assigned employee only (the API checks again); never faked locally on an API that cannot store it.
+  const assigned =
+    incident.acknowledgedAtMs !== null && incident.completedAtMs === null && (incident.status === 'acknowledged' || incident.status === 'review')
+  const assignee = incident.acknowledgedBy
+  const completionUnsupported = staffMode === 'shared' && shared.completionSupported === false
+  const mine = staffMode === 'local' || (staffMode === 'shared' && assignee === shared.actorId)
+  const canComplete = canAct && assigned && mine && !completionUnsupported
+  const closedByStaff = incident.status === 'completed' || incident.status === 'verify_review'
   const tone = incidentTone(incident.status)
   const toneCls = TONE_CLASSES[tone]
   const resolved = incident.status === 'resolved'
@@ -82,6 +94,8 @@ function TaskCard({
         expanded && incident.status === 'open' && 'border-check-edge bg-check-soft/60 shadow-[0_0_0_1px_var(--check-edge)]',
         expanded && incident.status === 'acknowledged' && 'border-progress-edge shadow-[0_0_0_1px_var(--progress-edge)]',
         expanded && incident.status === 'review' && 'border-unknown-edge shadow-[0_0_0_1px_var(--unknown-edge)]',
+        expanded && incident.status === 'completed' && 'border-good-edge shadow-[0_0_0_1px_var(--good-edge)]',
+        expanded && incident.status === 'verify_review' && 'border-check-edge bg-check-soft/60 shadow-[0_0_0_1px_var(--check-edge)]',
       )}
     >
       <button
@@ -120,7 +134,7 @@ function TaskCard({
             <span className="shrink-0 text-xs">{resolved ? 'open for' : 'since alert'}</span>
           </span>
           <span className={cn('mt-0.5 text-[13px] font-semibold', toneCls.text)} data-testid="task-label">
-            {incidentLabel(incident, staffMode === 'shared' ? shared.actorId : null)}
+            {incidentLabel(incident, me)}
           </span>
           {incident.cameraUnavailable && (
             <span className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-unknown">
@@ -132,6 +146,31 @@ function TaskCard({
 
       {expanded && (
         <div id={panelId} className="flex flex-col gap-3 border-t px-3.5 pt-3 pb-3.5 sm:px-4 sm:pb-4">
+          {assigned && (
+            <div className="flex flex-col gap-1.5">
+              <Button
+                size="lg"
+                className="h-14 w-full bg-good text-[17px] font-bold text-white hover:bg-good/90"
+                disabled={!canComplete || sending}
+                onClick={() => act(incident.key, 'staff_completed')}
+                data-testid="mark-cleaned"
+              >
+                {sending && pendingAction?.actionType === 'staff_completed' ? <Spinner data-icon="inline-start" /> : <CheckCheck data-icon="inline-start" />}
+                Mark as cleaned
+              </Button>
+              {!mine && assignee && (
+                <p className="text-[13px] text-muted-foreground" data-testid="mark-cleaned-note">
+                  Assigned to {assignee}. Only they can mark it cleaned.
+                </p>
+              )}
+              {completionUnsupported && (
+                <p className="text-[13px] text-muted-foreground" data-testid="mark-cleaned-note">
+                  This API cannot store completions yet. The camera will still close the task.
+                </p>
+              )}
+            </div>
+          )}
+          {!closedByStaff && (
           <div className={cn('grid gap-2', incident.status === 'open' ? 'grid-cols-2' : 'grid-cols-1')}>
             {incident.status !== 'acknowledged' && (
               <Button size="lg" disabled={!canAct || sending} onClick={() => act(incident.key, 'acknowledge')}>
@@ -146,6 +185,7 @@ function TaskCard({
               </Button>
             ) : null}
           </div>
+          )}
           {pendingAction && pendingAction.state !== 'sending' && (
             <div
               role="alert"
@@ -168,13 +208,31 @@ function TaskCard({
               {notice}
             </p>
           )}
-          {incident.status === 'acknowledged' && (
-            <p className="flex items-center gap-2 text-sm font-semibold text-progress">
-              <ScanEye aria-hidden="true" className="size-4" /> Waiting for the camera to see a clear surface
+          {incident.status === 'completed' && (
+            <p className="flex items-start gap-2 text-sm font-semibold text-good" data-testid="verification-note" data-verification={incident.verification}>
+              {incident.verification === 'unavailable' ? (
+                <>
+                  <EyeOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> Verification unavailable: the camera cannot see this table. The manual
+                  completion stands.
+                </>
+              ) : (
+                <>
+                  <ScanEye aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> Assignment closed. Waiting for the camera to confirm a clear surface.
+                </>
+              )}
             </p>
           )}
+          {incident.status === 'verify_review' && (
+            <p className="flex items-start gap-2 text-sm font-semibold text-check" role="status" data-testid="verification-note" data-verification={incident.verification}>
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> Marked cleaned at {clockLabel(incident.completedAtMs ?? 0)}, but the camera
+              still reports it uncleared after {Math.round((incident.verificationGraceMs ?? 0) / 1000)} s. Please check the table.
+            </p>
+          )}
+          <CleaningSteps incident={incident} atMs={atMs} me={me} />
           {!compact && (
-            <ol className="flex flex-col gap-1.5 text-[13px]" aria-label={`History for ${tableName(incident.tableId)}`}>
+            <details className="text-[13px]" data-testid="audit-history">
+              <summary className="cursor-pointer font-semibold text-muted-foreground">Audit history</summary>
+            <ol className="mt-1.5 flex flex-col gap-1.5" aria-label={`History for ${tableName(incident.tableId)}`}>
               {incident.history.map((h, i) => (
                 <li key={`${h.kind}-${h.atMs}-${i}`} className="flex items-baseline gap-2">
                   <span className="tnum w-11 shrink-0 font-semibold text-muted-foreground">{clockLabel(h.atMs)}</span>
@@ -183,19 +241,27 @@ function TaskCard({
                       ? `Claimed · ${h.actor}`
                       : h.actor && h.kind === 'still_in_use'
                         ? `Marked still in use · ${h.actor}`
-                        : HISTORY_LABEL[h.kind]}
+                        : h.actor && h.kind === 'completed'
+                          ? `Marked cleaned · ${h.actor}`
+                          : HISTORY_LABEL[h.kind]}
                   </span>
                   {h.local && <span className="text-xs text-muted-foreground">(this browser)</span>}
                 </li>
               ))}
             </ol>
+            </details>
           )}
           <StaffModeNote />
         </div>
       )}
 
       {resolved && selected && (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 border-t px-4 py-3 text-[13px]" data-testid="resolved-measures">
+        <div className="border-t px-4 pt-3">
+          <CleaningSteps incident={incident} atMs={atMs} me={me} />
+        </div>
+      )}
+      {resolved && selected && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 px-4 py-3 text-[13px]" data-testid="resolved-measures">
           <dt className="text-muted-foreground">Alert to resolution</dt>
           <dd className="tnum font-semibold" data-testid="alert-to-resolution">
             {durationLabel(apiIncident?.alert_to_resolution_ms ?? localElapsed)}

@@ -77,7 +77,8 @@ describe('café run catalog and empty intervals', () => {
     expect(d.media![2]!.fallbackFor).toBe(clip.file)
     // Calibration runs carry no D media.
     expect(catalogEntry('ve3_g421_cal_final_full')?.media).toBeUndefined()
-    expect(RUN_CATALOG.filter((e) => e.kind === 'tables').map((e) => e.runId)).toEqual(['demo1'])
+    // Stage 7 adds one SYNTHETIC table run for cleaning-workflow regression checks.
+    expect(RUN_CATALOG.filter((e) => e.kind === 'tables').map((e) => e.runId)).toEqual(['demo1', 'syn_s7_workflow'])
   })
 
   it('a camera with later events is a valid zero before its first event; otherwise unavailable', () => {
@@ -114,6 +115,11 @@ describe('local recordings and synthetic data', () => {
     expect(syn.label).toMatch(/Synthetic/)
     expect(syn.media).toBeUndefined()
     expect(syn.evaluation).toBeUndefined()
-    expect(RUN_CATALOG.filter((e) => e.synthetic).map((e) => e.runId)).toEqual(['syn_cafe_sample'])
+    expect(RUN_CATALOG.filter((e) => e.synthetic).map((e) => e.runId)).toEqual(['syn_cafe_sample', 'syn_s7_workflow'])
+    const s7 = catalogEntry('syn_s7_workflow')!
+    expect(s7).toMatchObject({ synthetic: true, cameraId: 'hall', kind: 'tables' })
+    expect(s7.label).toMatch(/Synthetic/)
+    expect(s7.media).toBeUndefined()
+    expect(s7.evaluation).toBeUndefined()
   })
 })

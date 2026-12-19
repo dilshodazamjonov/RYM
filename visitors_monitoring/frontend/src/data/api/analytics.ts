@@ -369,6 +369,8 @@ export interface Heatmap {
   total_person_seconds: number
   max_cell_person_seconds: number
   bins_included: number
+  /** Stage 7: person-seconds per producer zone tag (absent on an older API). */
+  zone_located_person_seconds?: Record<string, number> | null
   mass_check: { cells_sum_ms: number; eligible_weight_ms: number; equal: boolean }
   filters: string[]
   unavailable_metrics: UnavailableMetric[]
@@ -387,4 +389,31 @@ export async function fetchHeatmap(scope: Scope & { gridW?: number; gridH?: numb
     throw new ApiError('payload', 'heatmap.cells must be a grid of numbers.')
   }
   return body as unknown as Heatmap
+}
+
+/** Stage 5B.2 zone stays (qualified visits) at an instant; only the fields RYM shows. */
+export interface ZoneMetrics {
+  zone_id: string
+  kind: string
+  qualified_stays: number
+  active_stays: number
+  tracker_identities: number
+  dwell_ms_total: number
+  completed_stays: Stats
+}
+
+export interface Journeys {
+  run_id: string
+  camera_id: string
+  timeline: Timeline
+  counter_interactions: number
+  counter_tracker_identities: number
+  zones: ZoneMetrics[]
+}
+
+export async function fetchJourneys(scope: Scope, opts: ApiOptions = {}): Promise<Journeys> {
+  const body = await getJson(`${base(scope.runId)}/journeys?${query(scope, [])}`, opts)
+  need(body, ['zones', 'counter_interactions', 'timeline'], 'journeys')
+  if (!Array.isArray(body.zones)) throw new ApiError('payload', 'journeys.zones must be a list.')
+  return body as unknown as Journeys
 }

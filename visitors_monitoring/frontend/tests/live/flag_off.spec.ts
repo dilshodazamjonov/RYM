@@ -21,8 +21,12 @@ test('flag-off API: café Manager falls back to figures and layout, and says tim
   await page.goto('/?source=api&run=ve3_g421_cal_final_full&camera=G421#/manager')
   await expect(page.getByTestId('kpi-entries')).toHaveAttribute('data-value', /^\d+$/, { timeout: 10_000 })
   await expect(page.getByTestId('kpi-counter')).toHaveAttribute('data-value', /^\d+$/)
+  // Stage 7: Traffic (default) and Time spent both say why they are unavailable; nothing is faked.
+  await expect(page.getByTestId('heat-unavailable')).toContainText('Visits by area are not available here')
+  await expect(page.getByTestId('traffic-areas')).toHaveCount(0)
+  await page.getByTestId('layer-time').click()
   await expect(page.getByTestId('heat-unavailable')).toContainText('Time spent is not available here')
-  await expect(page.getByTestId('heat-cells')).toHaveCount(0)
+  await expect(page.getByTestId('heat-field')).toHaveCount(0)
   // Simpler view: the layout and the selectable places still work.
   await expect(page.getByTestId('cafe-layout')).toBeVisible()
   await page.getByTestId('map-label-entrance').click()

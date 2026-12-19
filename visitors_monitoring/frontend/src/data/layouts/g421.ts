@@ -128,3 +128,34 @@ export function layoutFor(layoutId: string | undefined, cameraId: string | null 
   if (name && !G421_LAYOUT.configs.includes(name)) return null
   return G421_LAYOUT
 }
+
+/** API zone ids drawn on the café map (the queue zone is a diagnostic and stays in Details). */
+export type TrafficZoneId = 'counter' | 'tables' | 'lounge' | 'coffee'
+
+export interface TrafficArea {
+  zoneId: TrafficZoneId
+  label: string
+  rect: Rect
+}
+
+/** Axis-aligned bounding box of a polygon (used for the counter's customer-side area). */
+export function boundingRect(points: readonly Pt[]): Rect {
+  const xs = points.map((p) => p[0])
+  const ys = points.map((p) => p[1])
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }
+}
+
+/**
+ * The areas of the Traffic view, each tied to the API zone it reports: the hand-placed
+ * rectangles for lounge, seating and coffee station, and for the counter the bounding box of
+ * the config's customer-side service area (where counter visits are measured).
+ */
+export function trafficAreas(layout: CafeLayout): TrafficArea[] {
+  const area = (id: AreaId) => layout.areas.find((a) => a.id === id)!
+  return [
+    { zoneId: 'counter', label: 'Service counter', rect: boundingRect(layout.serviceArea) },
+    { zoneId: 'tables', label: area('seating').label, rect: area('seating').rect },
+    { zoneId: 'lounge', label: area('lounge').label, rect: area('lounge').rect },
+    { zoneId: 'coffee', label: area('coffee').label, rect: area('coffee').rect },
+  ]
+}

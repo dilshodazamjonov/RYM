@@ -17,9 +17,9 @@ export function buildMapTables(run: LoadedRun, projection: Projection): MapTable
     const a11yLabel = incident ? `${label} (table ${STATE_LABEL[state].toLowerCase()})` : label
     const badge: MapTable['badge'] = incident?.cameraUnavailable
       ? 'camera'
-      : incident?.status === 'open'
+      : incident?.status === 'open' || incident?.status === 'verify_review'
         ? 'alert'
-        : incident?.status === 'acknowledged'
+        : incident?.status === 'acknowledged' || incident?.status === 'completed'
           ? 'progress'
           : incident?.status === 'review'
             ? 'review'

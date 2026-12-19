@@ -74,8 +74,10 @@ def get_analytics_service(session: SessionDep) -> AnalyticsService:
     return AnalyticsService(session)
 
 
-def get_replay_service(session: SessionDep) -> ReplayService:
-    return ReplayService(session)
+def get_replay_service(session: SessionDep, request: Request) -> ReplayService:
+    return ReplayService(
+        session, verification_grace_ms=get_settings(request).cleaning_verification_grace_ms
+    )
 
 
 def get_visitor_analytics_service(session: SessionDep) -> VisitorAnalyticsService:

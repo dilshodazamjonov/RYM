@@ -6,6 +6,9 @@ claim therefore always sees the committed first claim and is rejected; the uniqu
 constraints `uq_incident_actions_once` and `uq_incident_actions_idempotency` are a
 second line of defence. Reading never writes: GET requests, polling and seeking
 cannot create actions.
+
+Stage 7: `staff_completed` stores the configured camera grace period with the action;
+camera verification is derived from camera events at read time (never written).
 """
 
 import secrets
@@ -21,6 +24,7 @@ from delever_visitors.domain.actions import (
     ActionRequest,
     ActionResult,
     IdempotencyConflictError,
+    IncidentFacts,
     IncidentStaffState,
     InvalidIncidentActionError,
     ReplaySession,
@@ -34,9 +38,13 @@ from delever_visitors.domain.actions import (
 from delever_visitors.domain.analytics.models import IncidentStatus
 from delever_visitors.domain.analytics.projection import incidents_response
 from delever_visitors.domain.analytics.session_board import SessionIncidents, session_board
+from delever_visitors.domain.cleaning_workflow import DEFAULT_VERIFICATION_GRACE_MS
 from delever_visitors.domain.events import Event
 from delever_visitors.domain.queries import EventQuery
-from delever_visitors.infrastructure.database.replay_repositories import ReplayRepository
+from delever_visitors.infrastructure.database.replay_repositories import (
+    ReplayRepository,
+    latest_table_state,
+)
 from delever_visitors.infrastructure.database.repositories import EventRepository, RunRepository
 
 _logger = get_logger(__name__)
@@ -44,8 +52,11 @@ _INCIDENT_EVENT_LIMIT = 1000
 
 
 class ReplayService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self, session: AsyncSession, *, verification_grace_ms: int = DEFAULT_VERIFICATION_GRACE_MS
+    ) -> None:
         self._session = session
+        self._grace_ms = verification_grace_ms
         self._runs = RunRepository(session)
         self._events = EventRepository(session)
         self._replay = ReplayRepository(session)
@@ -101,7 +112,10 @@ class ReplayService:
                     action, stored_fingerprint = prior
                     if stored_fingerprint != fingerprint:
                         raise IdempotencyConflictError(request.session_id, request.idempotency_key)
-                    facts = incident_facts(run_id, incident_id, action.camera_id, events)
+                    facts = await self._with_table_state(
+                        incident_facts(run_id, incident_id, action.camera_id, events),
+                        action.recording_ts_ms,
+                    )
                     history = await self._replay.actions(
                         request.session_id, camera_id=action.camera_id, incident_id=incident_id
                     )
@@ -115,12 +129,16 @@ class ReplayService:
                     request.session_id, camera_id=request.camera_id, incident_id=incident_id
                 )
                 check_action(facts, existing, request)
+                facts = await self._with_table_state(facts, request.recording_ts_ms)
                 action = await self._replay.add_action(
                     run_id=run_id,
                     incident_id=incident_id,
                     table_id=facts.table_id,
                     request=request,
                     fingerprint=fingerprint,
+                    verification_grace_ms=(
+                        self._grace_ms if request.action_type == "staff_completed" else None
+                    ),
                 )
                 state = incident_state(
                     facts, request.session_id, [*existing, action], request.recording_ts_ms
@@ -148,7 +166,9 @@ class ReplayService:
             if session is None or session.run_id != run_id:
                 raise ReplaySessionNotFoundError(run_id, session_id)
             events = await self._incident_events(run_id, incident_id)
-            facts = incident_facts(run_id, incident_id, camera_id, events)
+            facts = await self._with_table_state(
+                incident_facts(run_id, incident_id, camera_id, events), as_of_ms
+            )
             actions = await self._replay.actions(
                 session_id, camera_id=camera_id, incident_id=incident_id
             )
@@ -172,8 +192,32 @@ class ReplayService:
         data = await AnalyticsService(self._session).load(
             run_id, camera_id=camera_id, as_of_ms=as_of_ms
         )
-        incidents = incidents_response(data.project(), statuses)
-        return session_board(session_id, incidents, actions)
+        projection = data.project()
+        incidents = incidents_response(projection, statuses)
+        every = incidents_response(projection, ()).incidents
+        table_states = {
+            (t.camera_id, t.table_id): (t.current_state if t.observed else None)
+            for t in projection.tables
+        }
+        return session_board(
+            session_id,
+            incidents,
+            actions,
+            table_states=table_states,
+            all_incidents=every,
+            verification_grace_ms=self._grace_ms,
+        )
+
+    async def _with_table_state(self, facts: IncidentFacts, as_of_ms: int) -> IncidentFacts:
+        """Attach the table's latest camera state at `as_of_ms` (for verification only)."""
+        latest = await latest_table_state(
+            self._session, facts.run_id, facts.camera_id, facts.table_id, as_of_ms
+        )
+        if latest is None:
+            return facts
+        return incident_facts(
+            facts.run_id, facts.incident_id, facts.camera_id, facts.events, (latest,)
+        )
 
     async def _incident_events(self, run_id: str, incident_id: str) -> list[Event]:
         if await self._runs.get(run_id) is None:

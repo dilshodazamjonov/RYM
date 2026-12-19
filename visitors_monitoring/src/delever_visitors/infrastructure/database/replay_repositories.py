@@ -9,7 +9,13 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from delever_visitors.domain.actions import ActionRequest, IncidentAction, ReplaySession
-from delever_visitors.infrastructure.database.models import INCIDENT_ACTIONS, REPLAY_SESSIONS
+from delever_visitors.domain.events import Event
+from delever_visitors.infrastructure.database.event_mapping import EVENT_ROW_COLUMNS, event_from_row
+from delever_visitors.infrastructure.database.models import (
+    INCIDENT_ACTIONS,
+    OPERATIONAL_EVENTS,
+    REPLAY_SESSIONS,
+)
 
 _ACTION_COLUMNS = (
     "action_id",
@@ -25,6 +31,7 @@ _ACTION_COLUMNS = (
     "idempotency_key",
     "note",
     "created_at",
+    "verification_grace_ms",
 )
 
 
@@ -110,6 +117,7 @@ class ReplayRepository:
         table_id: str,
         request: ActionRequest,
         fingerprint: str,
+        verification_grace_ms: int | None = None,
     ) -> IncidentAction:
         values = {
             "action_id": uuid.uuid4().hex,
@@ -125,7 +133,37 @@ class ReplayRepository:
             "idempotency_key": request.idempotency_key,
             "request_fingerprint": fingerprint,
             "note": request.note,
+            "verification_grace_ms": verification_grace_ms,
         }
         statement = pg_insert(INCIDENT_ACTIONS).values(values).returning(*INCIDENT_ACTIONS.c)
         result = await self._session.execute(statement)
         return _action(result.mappings().one())
+
+
+def build_latest_table_state_select(
+    run_id: str, camera_id: str, table_id: str, to_ts_ms: int
+) -> Select[Any]:
+    """The table's latest `table_state` event at or before `to_ts_ms` (Stage 7)."""
+    events = OPERATIONAL_EVENTS
+    return (
+        select(*(events.c[name] for name in EVENT_ROW_COLUMNS))
+        .where(
+            events.c.run_id == run_id,
+            events.c.camera_id == camera_id,
+            events.c.table_id == table_id,
+            events.c.type == "table_state",
+            events.c.ts_ms <= to_ts_ms,
+        )
+        .order_by(events.c.ts_ms.desc(), events.c.event_id.desc())
+        .limit(1)
+    )
+
+
+async def latest_table_state(
+    session: AsyncSession, run_id: str, camera_id: str, table_id: str, to_ts_ms: int
+) -> Event | None:
+    result = await session.execute(
+        build_latest_table_state_select(run_id, camera_id, table_id, to_ts_ms)
+    )
+    row = result.mappings().one_or_none()
+    return None if row is None else event_from_row(row)

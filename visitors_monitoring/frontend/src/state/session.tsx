@@ -134,7 +134,8 @@ export function SessionProvider({ children, view }: { children: ReactNode; view:
     enabled: sourceKind === 'api' && run !== null,
     runId: run?.runId ?? null,
     cameraId: run?.cameraId ?? null,
-    atMs: clock.atMs,
+    // The Manager's full-recording summary reads the board at the run end; elsewhere this is the playhead.
+    atMs: managerAtMs,
     playing: clock.playing,
     viewKey: view,
   })

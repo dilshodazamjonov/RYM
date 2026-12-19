@@ -632,6 +632,13 @@ class HeatmapAnalytics(_Model):
     total_person_seconds: float | None
     max_cell_person_seconds: float | None
     bins_included: int
+    zone_located_person_seconds: dict[str, float] | None = Field(
+        default=None,
+        description="Stage 7: person-seconds of the included bins per producer zone tag (a "
+        "bin in several zones counts in each). Compare with zone stay dwell: the difference "
+        "is time in the zone without a reliable floor position (e.g. clipped at the frame "
+        "edge). Null when spatial data is unavailable.",
+    )
     mass_check: dict[str, Any] = Field(
         description="Grid total vs an independent sum of eligible bin weights (must match)."
     )

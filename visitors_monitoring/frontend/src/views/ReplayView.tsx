@@ -47,6 +47,8 @@ function useFocus(): FocusState | null {
       return { table, incident, phase: `${lost ? 'Camera view lost' : 'State unknown'} · ${since}`, tone: 'unknown', dot: '#c3ccd0' }
     }
     if (incident.status === 'acknowledged') return { table, incident, phase: 'In progress · waiting for a clear surface', tone: 'progress', dot: '#c9c2f5' }
+    if (incident.status === 'completed') return { table, incident, phase: 'Marked cleaned · waiting for the camera', tone: 'good', dot: '#b2f0cd' }
+    if (incident.status === 'verify_review') return { table, incident, phase: 'Review · camera still sees it uncleared', tone: 'check', dot: '#ffbc75' }
     if (incident.status === 'review') return { table, incident, phase: 'Review · guests seated before clearing', tone: 'unknown', dot: '#c3ccd0' }
     return { table, incident, phase: `Needs clearing · ${since}`, tone: 'check', dot: '#ffbc75' }
   }

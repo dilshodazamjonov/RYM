@@ -10,6 +10,7 @@ import {
   probeStaffSupport,
   SESSION_ID_PATTERN,
   startSession,
+  supportsCompletion,
   type StaffActionType,
   type StaffBoard,
 } from './staff'
@@ -41,6 +42,11 @@ export interface SharedStaff {
   actions: StaffAction[]
   pending: Record<string, PendingAction>
   notice: Record<string, string>
+  /**
+   * Stage 7: does this API store "Mark as cleaned"? null until a board has been read; false
+   * on an older API (the button is then shown as unavailable, never as a local fake).
+   */
+  completionSupported: boolean | null
   submit: (incidentId: string, actionType: StaffActionType, recordingTsMs: number) => Promise<void>
   retry: (incidentId: string) => Promise<void>
   refresh: () => void
@@ -270,7 +276,9 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
         const stored =
           pa.actionType === 'acknowledge'
             ? item?.assignment?.actor_id === actorId && item.assignment.acknowledged_at_ms === pa.recordingTsMs
-            : item?.staff_review?.actor_id === actorId && item.staff_review.requested_at_ms === pa.recordingTsMs
+            : pa.actionType === 'staff_completed'
+              ? item?.completion?.actor_id === actorId && item.completion.completed_at_ms === pa.recordingTsMs
+              : item?.staff_review?.actor_id === actorId && item.staff_review.requested_at_ms === pa.recordingTsMs
         if (stored) {
           delete next[incidentId]
           changed = true
@@ -299,7 +307,9 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
             ? 'Already stored earlier; nothing new was recorded.'
             : actionType === 'acknowledge'
               ? `Stored: taken by ${res.action.actor_id}.`
-              : `Stored: review requested by ${res.action.actor_id}.`,
+              : actionType === 'staff_completed'
+                ? `Stored: marked cleaned by ${res.action.actor_id}. Your assignment is closed; the camera check continues.`
+                : `Stored: review requested by ${res.action.actor_id}.`,
         }))
       } catch (e) {
         const uncertain = e instanceof ApiError && (e.kind === 'network' || (e.status !== null && e.status >= 500))
@@ -349,6 +359,18 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
       if (review && typeof review.requested_at_ms === 'number' && typeof review.actor_id === 'string') {
         out.push({ incidentKey: k, kind: 'still_in_use', atMs: review.requested_at_ms, seq: ++seqNo, actor: review.actor_id, shared: true })
       }
+      const done = item.completion
+      if (done) {
+        out.push({
+          incidentKey: k,
+          kind: 'staff_completed',
+          atMs: done.completed_at_ms,
+          seq: ++seqNo,
+          actor: done.actor_id,
+          shared: true,
+          graceMs: done.verification_grace_ms,
+        })
+      }
     }
     return out
   }, [visibleBoard, runId])
@@ -365,6 +387,7 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
     join,
     board: visibleBoard,
     boardError,
+    completionSupported: board ? supportsCompletion(board) : null,
     actions,
     pending,
     notice,

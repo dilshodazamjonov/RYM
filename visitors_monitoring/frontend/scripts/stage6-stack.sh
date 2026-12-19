@@ -390,7 +390,7 @@ cmd_up() {
   verify_target
   (cd "$BACKEND" && DELEVER_VISITORS_DATABASE_URL="$(cat "$STATE/db_url")" .venv/bin/python -m alembic upgrade head)
   (cd "$BACKEND" && DELEVER_VISITORS_DATABASE_URL="$(cat "$STATE/db_url")" .venv/bin/python -m alembic current 2>/dev/null) \
-    | grep -q '0002' || die "migration 0002 not applied"
+    | grep -q '(head)' || die "database is not at the Alembic head revision (Stage 7 needs 0003)"
   seed
   start_api
   ensure_session

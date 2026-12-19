@@ -218,6 +218,44 @@ Also checked:
 - map cells equal to the API's at each playhead, minus the masked cells;
 - phone and laptop alignment, keyboard access, and missing data versus zero.
 
+## Stage 7: Traffic / Time spent and "Mark as cleaned"
+
+Full contract and verification: [../docs/stage_7_verification.md](../docs/stage_7_verification.md). The stack needs Alembic head (0003); `up` now checks for head instead of 0002.
+
+### Café map
+
+- **Traffic** is the default view. It shows recorded visits per area: the API's qualified zone stays from `/analytics/journeys`. The service counter shows its counter visit events directly, the same figure as the Counter visits card, in event time: 7 at 02:50, 10 at 04:35 and 11 overall on run D.
+- **Time spent** draws the API's 32×18 grid as a smooth field with a cold-to-hot ramp.
+  - The counter mask is applied before smoothing.
+  - The counter's customer side is hatched "Partly out of view" when less than 90 % of its dwell has a floor position (D: 76 %).
+- **Camera** is unchanged.
+- Old links still work: `?layer=heatmap` opens Time spent and `?layer=layout` opens Traffic.
+
+### Cleaning workflow
+
+The steps are occupied → needs cleaning → alert → assigned → staff completed → camera verified.
+
+- **Mark as cleaned.** The assigned employee sees a large "Mark as cleaned" button. Pressing it closes their assignment at once.
+- **Camera check.** The camera check continues separately:
+  - **waiting**, for 30 s by default (`DELEVER_VISITORS_CLEANING_VERIFICATION_GRACE_MS`);
+  - then **review**, if the table is still not clear;
+  - **verified**, when the camera reports clear;
+  - **verification unavailable**, when the camera cannot see the table.
+- **Manager.** The Manager shows a "Cleaning workflow" panel for the shared session.
+- **Older API.** On an API without Stage 7 the button is disabled and says why.
+
+### Synthetic regression run
+
+`syn_s7_workflow` ("Cleaning test · Synthetic") holds hand-written cases, not camera data. Import it into a stack with:
+
+```bash
+cd visitors_monitoring && DELEVER_VISITORS_DATABASE_URL="$(cat frontend/.stage6/db_url)" .venv/bin/python -m delever_visitors.cli.import_table_events tests/fixtures/stage7/syn_s7_workflow_hall.jsonl --run-id syn_s7_workflow --create-run
+```
+
+### Tests
+
+- `npm run e2e:live -- --project stage7` runs against `LIVE_S7_URL`, default http://127.0.0.1:5185.
+
 ## Start (frontend only)
 
 ```bash
