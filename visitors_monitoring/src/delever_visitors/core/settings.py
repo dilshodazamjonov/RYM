@@ -95,8 +95,14 @@ class Settings(BaseSettings):
 
     # --- Database (Stage 2) ----------------------------------------------------
     # Optional until the backend needs it; stored as a secret so it is masked in
-    # repr() and model dumps.
+    # repr() and model dumps. `postgresql://` is upgraded to the psycopg 3
+    # driver (`postgresql+psycopg://`) when the engine is created.
     database_url: SecretStr | None = None
+    # Connection pool per process (API or worker). Small defaults suit a laptop.
+    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_max_overflow: int = Field(default=5, ge=0, le=50)
+    # libpq connect timeout; also bounds the /ready database probe.
+    database_connect_timeout_s: int = Field(default=5, ge=1, le=60)
 
     # --- Resource locations ----------------------------------------------------
     # project_root must stay the first path field: validators below read it.
@@ -105,12 +111,24 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     model_dir: Path = Path("models")
     output_dir: Path = Path("outputs")
+    # Local person-detector weights (Stage 3), e.g. models/visitors/<file>.pt.
+    # Unset by default: no weights file is assumed to exist. Relative paths
+    # resolve against project_root; URLs and model names are rejected later.
+    person_model_path: Path | None = None
 
     # --- Inference -----------------------------------------------------------
     inference_device: str = Field(default="auto", pattern=_INFERENCE_DEVICE_PATTERN)
     # Starting points only; not validated against real footage yet.
     person_detection_confidence: Probability = 0.30
     table_detection_confidence: Probability = 0.25
+    # Non-maximum-suppression IoU threshold for the person detector.
+    person_detection_iou: Probability = 0.45
+    # Square inference size in pixels (Ultralytics `imgsz`); multiple of 32.
+    inference_image_size: int = Field(default=640, ge=32, le=2048, multiple_of=32)
+    # Frames per second of *video time* sent to the detector (not playback speed).
+    inference_target_fps: float = Field(default=10.0, gt=0.0, le=240.0, allow_inf_nan=False)
+    # FP16 inference; only honoured on CUDA devices.
+    inference_half_precision: bool = False
 
     # --- Incidents -------------------------------------------------------------
     # Delay for cleaning incidents this application derives itself. It is never
@@ -167,6 +185,14 @@ class Settings(BaseSettings):
         # If project_root itself failed validation its error is already reported.
         return root / value if isinstance(root, Path) else value
 
+    @field_validator("person_model_path")
+    @classmethod
+    def resolve_model_path(cls, value: Path | None, info: ValidationInfo) -> Path | None:
+        if value is None or value.is_absolute():
+            return value
+        root = info.data.get("project_root")
+        return root / value if isinstance(root, Path) else value
+
     @field_validator("playback_speeds")
     @classmethod
     def check_playback_speeds(cls, speeds: tuple[float, ...]) -> tuple[float, ...]:
@@ -194,6 +220,10 @@ class Settings(BaseSettings):
     @property
     def videos_output_dir(self) -> Path:
         return self.output_dir / "videos"
+
+    @property
+    def observations_output_dir(self) -> Path:
+        return self.output_dir / "observations"
 
     @property
     def snapshots_output_dir(self) -> Path:

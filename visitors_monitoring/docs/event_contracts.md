@@ -53,8 +53,8 @@ Interpretation limits:
 | --- | --- | --- |
 | Recording-relative | `ts_ms` (recorded runs) | Milliseconds from the start of the video. Independent of playback speed. |
 | Live monotonic | `ts_ms` (live runs) | Monotonic elapsed milliseconds since the run started. Immune to wall-clock jumps. |
-| UTC wall clock | Run record (Stage 2) | `run.started_at_utc`. Event wall time = `started_at_utc + ts_ms`. Not stored per event. |
-| Ingestion time | Database column (Stage 2) | When the backend stored the event. Never replaces `ts_ms`. |
+| UTC wall clock | `analysis_runs.started_at_utc` | Event wall time = `started_at_utc + ts_ms`. Not stored per event. |
+| Ingestion time | `operational_events.ingested_at` | When the backend stored the event. Never replaces `ts_ms` and is never used for durations. |
 
 Playback at 1×, 2×, 5× or 10× only changes how quickly the stored timeline is presented. Business events are computed once from the video timeline, so a cleaning alert at `ts_ms=76000` stays at 76000 at every speed.
 
@@ -64,7 +64,7 @@ High-frequency per-frame detections use `DetectionObservation` (`domain/observat
 
 - **Table events:** Otabek generates the IDs: `t_<table>_<ts>_<sha1[:10]>` for states, `c_...` for cleaning events and `inc_<table>_<ts>_<sha1[:8]>` for incidents. They are preserved byte-for-byte.
 - **Visitor events:** `make_visitor_event_id` produces `v_<track_id>_<ts_ms>_<sha1[:10]>`. The hash covers `[run_id, camera_id, track_id, type, ts_ms, zone_id]`. Two tracks crossing at the same instant get different IDs. Repeated crossings by one track differ by `ts_ms`, or by `zone_id` when two lines fire in the same frame.
-- **Persistence key (Stage 2):** unique `(run_id, event_id)`. Inserting an existing key is a no-op, so re-importing or replaying a run creates no duplicates and resends no notifications.
+- **Persistence key:** primary key `(run_id, event_id)` in `operational_events`. Re-inserting an existing key with equivalent content is a no-op, so re-importing or replaying a run creates no duplicates and resends no notifications. The same key with *different* content is rejected as a conflict and the whole batch is rolled back. Details: [backend.md](backend.md#event-ingestion).
 
 ## Table pipeline adapter
 

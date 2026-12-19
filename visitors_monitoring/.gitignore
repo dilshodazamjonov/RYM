@@ -51,6 +51,13 @@ wandb/
 *.mov
 *.mkv
 *.webm
+*.mpg
+*.mpeg
+*.m4v
+
+# --- Interrupted worker output (also covered by /outputs/** above) -----------
+*.jsonl.partial
+*.partial.mp4
 
 # --- Generated output and local databases -----------------------------------
 *.log

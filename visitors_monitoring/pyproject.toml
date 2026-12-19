@@ -25,7 +25,9 @@ dependencies = [
 backend = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
-    "sqlalchemy>=2.0",
+    # [asyncio] pulls in greenlet, which async sessions need (not a default
+    # dependency of SQLAlchemy 2.1).
+    "sqlalchemy[asyncio]>=2.0",
     "alembic>=1.13",
     "psycopg[binary]>=3.2",
 ]
@@ -52,10 +54,15 @@ analytics = [
 ]
 
 [dependency-groups]
+# From Stage 2 the test suite and mypy also need the `backend` extra:
+# `uv sync --extra backend`.
 dev = [
     "pytest>=8.3",
     "ruff>=0.8",
     "mypy>=1.13",
+    # HTTP client behind fastapi.testclient.TestClient (API tests). Starlette
+    # 1.x expects httpx2; plain httpx still works but is deprecated there.
+    "httpx2",
 ]
 
 [build-system]
@@ -90,6 +97,10 @@ select = [
     "BLE", # blind except
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# Alembic revision files start with a date, which is not a valid module name.
+"migrations/versions/*.py" = ["N999"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["delever_visitors"]
 
@@ -105,6 +116,30 @@ strict = true
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 warn_unreachable = true
+# tests/ contains several conftest.py files (root, api, integration). Module
+# names are derived from paths (tests.api.conftest, ...) instead of basenames,
+# and the package itself resolves from src/ as `delever_visitors`.
+mypy_path = "src"
+explicit_package_bases = true
+
+# Vision libraries (optional `vision` extra) are imported lazily and handled as
+# `Any` at that boundary, so type checking works with or without them
+# installed and never descends into their (very large) sources.
+[[tool.mypy.overrides]]
+module = [
+    "cv2",
+    "cv2.*",
+    "numpy",
+    "numpy.*",
+    "torch",
+    "torch.*",
+    "torchvision",
+    "torchvision.*",
+    "ultralytics",
+    "ultralytics.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pydantic-mypy]
 init_forbid_extra = true
@@ -120,3 +155,7 @@ warn_required_dynamic_aliases = true
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
+markers = [
+    "integration: needs a dedicated PostgreSQL test database (DELEVER_VISITORS_TEST_DATABASE_URL); skipped when unset",
+    "vision: needs the vision extra (OpenCV/NumPy); real-input tests also need DELEVER_VISITORS_TEST_VIDEO / _WEIGHTS",
+]
