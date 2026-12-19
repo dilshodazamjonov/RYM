@@ -5,6 +5,7 @@ the rest of the package type-checks with or without the `vision` extra
 installed and nothing heavy is loaded at import time.
 """
 
+import importlib
 import os
 from typing import Any
 
@@ -53,3 +54,24 @@ def import_ultralytics() -> Any:
     except ImportError as exc:
         raise OptionalDependencyError(f"Ultralytics is not installed. {_INSTALL_HINT}") from exc
     return ultralytics
+
+
+def import_bytetrack() -> Any:
+    """Ultralytics' ByteTrack module (`BYTETracker`, `TrackState`), imported offline.
+
+    `lap` (the assignment solver ByteTrack uses) is checked here so a missing
+    package is reported clearly instead of Ultralytics trying to install it.
+    """
+    import_ultralytics()
+    try:
+        importlib.import_module("lap")
+    except ImportError as exc:
+        raise OptionalDependencyError(
+            f"lap (ByteTrack's assignment solver) is not installed. {_INSTALL_HINT}"
+        ) from exc
+    try:
+        return importlib.import_module("ultralytics.trackers.byte_tracker")
+    except ImportError as exc:
+        raise OptionalDependencyError(
+            f"This Ultralytics version has no ByteTrack module. {_INSTALL_HINT}"
+        ) from exc

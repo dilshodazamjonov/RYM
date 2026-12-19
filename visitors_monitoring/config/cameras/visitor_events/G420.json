@@ -1,0 +1,166 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "G420",
+  "status": "draft",
+  "geometry_source": "config/cameras/drafts/G420_geometry.json (visual draft from MEVA calibration grid stills, unchanged coordinates)",
+  "frame_width": 1920,
+  "frame_height": 1072,
+  "gates": [
+    {
+      "gate_id": "left_pair",
+      "label": "Left pair",
+      "threshold": [
+        [
+          0.4435,
+          0.6265
+        ],
+        [
+          0.5628,
+          0.6937
+        ]
+      ],
+      "interior": [
+        [
+          0.3908,
+          0.6975
+        ],
+        [
+          0.5263,
+          0.7768
+        ]
+      ],
+      "enabled": true,
+      "counting": false,
+      "note": "review_only: diagnostic crossings only"
+    },
+    {
+      "gate_id": "right_pair",
+      "label": "Right pair",
+      "threshold": [
+        [
+          0.5857,
+          0.7068
+        ],
+        [
+          0.7228,
+          0.7824
+        ]
+      ],
+      "interior": [
+        [
+          0.5482,
+          0.7591
+        ],
+        [
+          0.7196,
+          0.8581
+        ]
+      ],
+      "enabled": true,
+      "counting": false,
+      "note": "review_only: diagnostic crossings only"
+    }
+  ],
+  "zones": [
+    {
+      "zone_id": "matL",
+      "kind": "other",
+      "label": "Left mat",
+      "polygon": [
+        [
+          0.4158,
+          0.6648
+        ],
+        [
+          0.5482,
+          0.7414
+        ],
+        [
+          0.4992,
+          0.8338
+        ],
+        [
+          0.359,
+          0.7404
+        ]
+      ],
+      "note": "diagnostic mat zone"
+    },
+    {
+      "zone_id": "matR",
+      "kind": "other",
+      "label": "Right mat",
+      "polygon": [
+        [
+          0.568,
+          0.719
+        ],
+        [
+          0.7342,
+          0.8123
+        ],
+        [
+          0.6967,
+          0.9458
+        ],
+        [
+          0.5086,
+          0.8301
+        ]
+      ],
+      "note": "diagnostic mat zone"
+    },
+    {
+      "zone_id": "railL",
+      "kind": "occlusion",
+      "label": "Handrail",
+      "polygon": [
+        [
+          0.1011,
+          0.788
+        ],
+        [
+          0.4518,
+          0.7806
+        ],
+        [
+          0.4544,
+          0.8123
+        ],
+        [
+          0.1079,
+          0.8301
+        ]
+      ],
+      "note": "handrail"
+    },
+    {
+      "zone_id": "railR",
+      "kind": "occlusion",
+      "label": "Handrail",
+      "polygon": [
+        [
+          0.5096,
+          1.0
+        ],
+        [
+          0.6238,
+          0.8637
+        ],
+        [
+          0.6368,
+          0.8702
+        ],
+        [
+          0.6222,
+          1.0
+        ]
+      ],
+      "note": "handrail"
+    }
+  ],
+  "notes": [
+    "Separate stairwell scenario; never combined with G421 and never part of cafe metrics.",
+    "Gates are non-counting: crossings appear in crossings.jsonl only, no entered/exited events."
+  ]
+}

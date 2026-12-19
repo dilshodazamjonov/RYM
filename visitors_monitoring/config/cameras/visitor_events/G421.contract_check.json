@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "G421",
+  "status": "draft",
+  "geometry_source": "NONE - config/cameras/drafts/G421_geometry.json was not available; no gates or zones defined. Used only to check the tracking contract, streaming, reliability statistics and spatial output on real tracks. All counts are 0 by construction.",
+  "frame_width": 1920,
+  "frame_height": 1072,
+  "gates": [],
+  "zones": [],
+  "notes": ["Replace with G421.json built from the reviewed geometry draft; do not use for business metrics."]
+}

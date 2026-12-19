@@ -99,27 +99,29 @@ class OutputPaths:
             directory.mkdir(parents=True, exist_ok=True)
 
 
-class ObservationJsonlWriter:
-    """Appends one JSON line per processed frame; finalised by atomic rename."""
+class AtomicJsonlWriter:
+    """Appends lines to `<file>.partial`; `finalize` publishes it by atomic rename.
 
-    def __init__(self, paths: OutputPaths) -> None:
-        self._paths = paths
+    Shared by the observation, track and track-summary files: a published
+    `.jsonl` is always complete, an interrupted run leaves only `.partial`.
+    """
+
+    def __init__(self, path: Path, partial_path: Path) -> None:
+        self._path = path
+        self._partial_path = partial_path
         self._handle: IO[str] | None = None
-        self.records = 0
-        self.detections = 0
+        self.lines = 0
         self.finalized = False
 
     def open(self) -> None:
         # "x" fails if the partial file exists: two writers never share a file.
-        self._handle = self._paths.observations_partial.open("x", encoding="utf-8", newline="\n")
+        self._handle = self._partial_path.open("x", encoding="utf-8", newline="\n")
 
-    def write(self, record: FrameObservationRecord) -> None:
-        if self._handle is None:
-            raise RuntimeError("ObservationJsonlWriter is not open")
-        self._handle.write(dump_frame_record(record))
-        self._handle.write("\n")
-        self.records += 1
-        self.detections += len(record.detections)
+    def write(self, line: str) -> None:
+        handle = self._require_handle()
+        handle.write(line)
+        handle.write("\n")
+        self.lines += 1
 
     def finalize(self) -> Path:
         """Flush to disk and publish the complete file."""
@@ -128,9 +130,9 @@ class ObservationJsonlWriter:
         os.fsync(handle.fileno())
         handle.close()
         self._handle = None
-        os.replace(self._paths.observations_partial, self._paths.observations)
+        os.replace(self._partial_path, self._path)
         self.finalized = True
-        return self._paths.observations
+        return self._path
 
     def abort(self) -> None:
         """Close without publishing; the `.partial` file stays for inspection."""
@@ -153,5 +155,46 @@ class ObservationJsonlWriter:
 
     def _require_handle(self) -> IO[str]:
         if self._handle is None:
-            raise RuntimeError("ObservationJsonlWriter is not open")
+            raise RuntimeError(f"{self._partial_path.name} is not open for writing")
         return self._handle
+
+
+class ObservationJsonlWriter:
+    """Appends one JSON line per processed frame; finalised by atomic rename."""
+
+    def __init__(self, paths: OutputPaths) -> None:
+        self._file = AtomicJsonlWriter(paths.observations, paths.observations_partial)
+        self.records = 0
+        self.detections = 0
+
+    @property
+    def finalized(self) -> bool:
+        return self._file.finalized
+
+    def open(self) -> None:
+        self._file.open()
+
+    def write(self, record: FrameObservationRecord) -> None:
+        self._file.write(dump_frame_record(record))
+        self.records += 1
+        self.detections += len(record.detections)
+
+    def finalize(self) -> Path:
+        """Flush to disk and publish the complete file."""
+        return self._file.finalize()
+
+    def abort(self) -> None:
+        """Close without publishing; the `.partial` file stays for inspection."""
+        self._file.abort()
+
+    def __enter__(self) -> Self:
+        self.open()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._file.__exit__(exc_type, exc, traceback)

@@ -4,9 +4,25 @@
 
 > **Status — Stage 2 of 9 (PostgreSQL and backend).** Stage 1 (configuration, logging, event and observation contracts, table-event adapter) was run and tested manually. Stage 2 adds the PostgreSQL schema, Alembic migration, event ingestion, query services and the FastAPI app; it was validated on WSL 2026-12-19: 586 tests passed (17 against PostgreSQL 18), Ruff and mypy strict clean. Windows has not been tested yet.
 >
-> **Stage 3 (video processing and person-detection worker)** ran on WSL: 773 unit/API tests and 3 synthetic vision tests passed (real-input tests skipped). **Stage 3.5** (MEVA footage, metadata consistency check, detection statistics, calibration `frames` command) was verified on WSL/CPU with real MEVA footage: [docs/stage_3_5_verification.md](docs/stage_3_5_verification.md) (partial pass: the G421 calibration recording is not available yet). Tracking, analytics and the frontend do not exist yet.
+> **Stage 3 (video processing and person-detection worker)** ran on WSL: 773 unit/API tests and 3 synthetic vision tests passed (real-input tests skipped). **Stage 3.5** (MEVA footage, metadata consistency check, detection statistics, calibration `frames` command) was verified on WSL/CPU with real MEVA footage: [docs/stage_3_5_verification.md](docs/stage_3_5_verification.md) (pass on WSL/CPU, including Experiment A on the calibration recording and a confidence/image-size comparison).
+>
+> **Stage 4A (anonymous multi-object person tracking: ByteTrack adapter, `track` and `track-replay` commands)** was verified on WSL/CPU on 2026-12-19: pass ([docs/stage_4a_verification.md](docs/stage_4a_verification.md)). Ruff, format and mypy strict clean; 1015 unit/API, 35 vision (real MEVA input) and 17 PostgreSQL tests passed. Replays, direct runs and a 24-run calibration matrix were reconciled, and the tracking defaults (imgsz 960, match 0.80, 3000 ms) were selected from it. A 5-minute recording tracks in about 7 min on CPU with annotation. Track IDs are not visitors: fragmentation is common ([docs/tracking.md](docs/tracking.md)). Visitor counting, geometry, queues, analytics and the frontend do not exist yet.
 
-[Backend (Stage 2)](docs/backend.md) · [Vision worker (Stage 3)](docs/vision.md) · [MEVA footage](docs/meva.md) · [Event contracts](docs/event_contracts.md) · [Project plan](../README.md) · [Team checklist](../tasks.md) · [Data sources](../sources.md)
+[Backend (Stage 2)](docs/backend.md) · [Vision worker (Stage 3)](docs/vision.md) · [Tracking (Stage 4A)](docs/tracking.md) · [Stage 4A verification](docs/stage_4a_verification.md) · [MEVA footage](docs/meva.md) · [Event contracts](docs/event_contracts.md) · [Project plan](../README.md) · [Team checklist](../tasks.md) · [Data sources](../sources.md)
+
+## Run the RYM demo (Stage 6)
+
+From a clean clone (Docker, uv and Node.js 20+ required):
+
+```bash
+cd visitors_monitoring
+uv sync --frozen --extra backend
+cd frontend
+npm ci
+scripts/stage6-stack.sh up        # http://127.0.0.1:5175/ once it prints READY (sample mode)
+```
+
+Sample mode uses only tracked inputs: Otabek's table sample and a labelled **synthetic** café fixture. The four-run local presentation (`RYM_STACK_MODE=presentation`, with local exports and recordings), stack isolation and recovery are described in [frontend/README.md](frontend/README.md).
 
 ## Integration with Otabek (`unoccupied_tables/`)
 
@@ -262,9 +278,10 @@ Start the API with `python -m delever_visitors.api` rather than the `uvicorn` co
 | FastAPI app (health, runs, events) | Stage 2: validated (tests and a live run) |
 | Unit, API and PostgreSQL integration tests for Stage 2 | 586 passed on WSL |
 | Video sources, timestamps, sampling, YOLO person adapter, JSONL export, worker CLI | Stage 3: tested on WSL, including real MEVA footage on CPU (Stage 3.5 verification) |
-| Metadata consistency check, detection statistics, calibration `frames` command, MEVA docs | Stage 3.5: verified on WSL/CPU (827 unit/API, 8 vision tests; real MEVA runs) |
+| Metadata consistency check, detection statistics, calibration `frames` command, MEVA docs | Stage 3.5: verified on WSL/CPU (827 unit/API, 8 vision tests; all three MEVA recordings) |
 | Authentication, WebSockets | Planned (later stages) |
-| Tracking, crossings, cashier visits, trajectories | Planned (Stage 4) |
+| Anonymous person tracking (ByteTrack adapter, tracks JSONL, summaries, report, annotated video, `track` / `track-replay`) | Stage 4A: verified on WSL/CPU (calibration matrix, replays, direct runs) |
+| Crossings, cashier visits, queues, trajectories analytics | Planned (Stage 4B) |
 | Analytics, incidents | Planned (Stage 5) |
 | Frontend, live and synchronized presentation | Planned (Stages 6–7) |
 | Table model integration | Planned (Stage 8) |

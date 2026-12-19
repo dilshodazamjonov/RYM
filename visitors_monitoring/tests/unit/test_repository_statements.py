@@ -23,6 +23,8 @@ from delever_visitors.infrastructure.database.models import (
     Base,
 )
 from delever_visitors.infrastructure.database.repositories import (
+    build_analytics_events_select,
+    build_camera_summary_select,
     build_event_insert,
     build_event_query_select,
     build_events_by_id_select,
@@ -80,6 +82,37 @@ def test_event_query_with_every_filter() -> None:
     keyset = "(operational_events.ts_ms, operational_events.event_id) > (31000, 't_T04_31000_x')"
     assert keyset in sql
     assert sql.endswith("LIMIT 3")
+
+
+def test_analytics_select_reads_every_event_up_to_the_playhead() -> None:
+    sql = compile_sql(
+        build_analytics_events_select("demo1", camera_id="hall", to_ts_ms=90_000, limit=500),
+        literal=True,
+    )
+
+    assert "operational_events.run_id = 'demo1'" in sql
+    assert "operational_events.ts_ms <= 90000" in sql
+    assert "operational_events.camera_id = 'hall'" in sql
+    assert "ORDER BY operational_events.ts_ms, operational_events.event_id" in sql
+    assert sql.endswith("LIMIT 501")  # one extra row detects an oversized scope
+    assert "ingested_at" not in sql
+
+
+def test_analytics_select_without_camera_filter() -> None:
+    sql = compile_sql(
+        build_analytics_events_select("demo1", camera_id=None, to_ts_ms=0, limit=10), literal=True
+    )
+
+    assert "camera_id =" not in sql
+
+
+def test_camera_summary_groups_by_camera() -> None:
+    sql = compile_sql(build_camera_summary_select("demo1"), literal=True)
+
+    assert "count(*) AS event_count" in sql
+    assert "min(operational_events.ts_ms) AS first_ts_ms" in sql
+    assert "max(operational_events.ts_ms) AS latest_ts_ms" in sql
+    assert "GROUP BY operational_events.camera_id" in sql
 
 
 def test_event_insert_skips_existing_keys_and_returns_inserted_ids() -> None:

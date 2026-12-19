@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from delever_visitors.domain.analytics.scope import CameraEventSummary
 from delever_visitors.domain.events import Event
 from delever_visitors.domain.queries import EventQuery, RunListQuery
 from delever_visitors.domain.runs import AnalysisRun, NewRun, RunStatus, RunUpdate
@@ -189,6 +190,40 @@ def build_event_query_select(run_id: str, query: EventQuery) -> Select[Any]:
     return statement.order_by(events.c.ts_ms, events.c.event_id).limit(query.limit + 1)
 
 
+def build_analytics_events_select(
+    run_id: str, *, camera_id: str | None, to_ts_ms: int, limit: int
+) -> Select[Any]:
+    """Every event of the scope up to and including `to_ts_ms`, in (ts_ms, event_id) order.
+
+    Not paginated: analytics must see every relevant event. Fetches `limit + 1`
+    rows so the caller can refuse an oversized scope instead of truncating it.
+    """
+    events = OPERATIONAL_EVENTS
+    statement = select(*(events.c[name] for name in EVENT_ROW_COLUMNS)).where(
+        events.c.run_id == run_id, events.c.ts_ms <= to_ts_ms
+    )
+    if camera_id is not None:
+        statement = statement.where(events.c.camera_id == camera_id)
+    return statement.order_by(events.c.ts_ms, events.c.event_id).limit(limit + 1)
+
+
+def build_camera_summary_select(run_id: str) -> Select[Any]:
+    """Per-camera event count and first/latest ts_ms of one run."""
+    events = OPERATIONAL_EVENTS
+    columns: list[Any] = [
+        events.c.camera_id,
+        func.count().label("event_count"),
+        func.min(events.c.ts_ms).label("first_ts_ms"),
+        func.max(events.c.ts_ms).label("latest_ts_ms"),
+    ]
+    return (
+        select(*columns)
+        .where(events.c.run_id == run_id)
+        .group_by(events.c.camera_id)
+        .order_by(events.c.camera_id)
+    )
+
+
 # --- Repositories ---------------------------------------------------------------------
 
 
@@ -247,3 +282,25 @@ class EventRepository:
         """Up to `query.limit + 1` matching events in (ts_ms, event_id) order."""
         result = await self._session.execute(build_event_query_select(run_id, query))
         return [event_from_row(row) for row in result.mappings()]
+
+    async def list_for_analytics(
+        self, run_id: str, *, camera_id: str | None, to_ts_ms: int, limit: int
+    ) -> list[Event]:
+        """Up to `limit + 1` events of the scope in (ts_ms, event_id) order (one query)."""
+        statement = build_analytics_events_select(
+            run_id, camera_id=camera_id, to_ts_ms=to_ts_ms, limit=limit
+        )
+        result = await self._session.execute(statement)
+        return [event_from_row(row) for row in result.mappings()]
+
+    async def camera_summaries(self, run_id: str) -> list[CameraEventSummary]:
+        result = await self._session.execute(build_camera_summary_select(run_id))
+        return [
+            CameraEventSummary(
+                camera_id=str(row["camera_id"]),
+                event_count=int(row["event_count"]),
+                first_ts_ms=int(row["first_ts_ms"]),
+                latest_ts_ms=int(row["latest_ts_ms"]),
+            )
+            for row in result.mappings()
+        ]

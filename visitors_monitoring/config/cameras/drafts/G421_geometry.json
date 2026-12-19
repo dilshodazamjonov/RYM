@@ -1,0 +1,103 @@
+{
+  "camera_id": "G421",
+  "status": "visual_draft",
+  "frame_size_px": [1920, 1072],
+  "anchor": "bottom_center_of_observed_box",
+  "gates": [
+    {
+      "id": "glass_right",
+      "label": "Right glass",
+      "status": "test_first",
+      "threshold": [[0.653, 0.402], [0.809, 0.489]],
+      "interior": [[0.601, 0.470], [0.773, 0.563]]
+    },
+    {
+      "id": "glass_middle",
+      "label": "Middle glass",
+      "status": "review_only",
+      "threshold": [[0.478, 0.315], [0.563, 0.358]],
+      "interior": [[0.436, 0.348], [0.536, 0.400]]
+    },
+    {
+      "id": "glass_far",
+      "label": "Far glass",
+      "status": "review_only",
+      "threshold": [[0.375, 0.266], [0.423, 0.288]],
+      "interior": [[0.331, 0.294], [0.395, 0.319]]
+    }
+  ],
+  "zones": [
+    {
+      "id": "counter",
+      "label": "Service area",
+      "points": [
+        [0.181,0.767],
+        [0.282,0.739],
+        [0.325,1.000],
+        [0.205,1.000]
+      ]
+    },
+    {
+      "id": "queue",
+      "label": "Queue candidate",
+      "points": [
+        [0.282,0.739],
+        [0.447,0.620],
+        [0.650,0.575],
+        [0.724,0.652],
+        [0.683,0.766],
+        [0.467,0.849],
+        [0.420,1.000],
+        [0.325,1.000]
+      ]
+    },
+    {
+      "id": "coffee",
+      "label": "Coffee station",
+      "points": [
+        [0.690,0.786],
+        [0.827,0.637],
+        [0.918,0.690],
+        [1.000,0.747],
+        [1.000,1.000],
+        [0.645,1.000]
+      ]
+    },
+    {
+      "id": "tables",
+      "label": "Table seating",
+      "points": [
+        [0.177,0.518],
+        [0.302,0.421],
+        [0.429,0.382],
+        [0.519,0.421],
+        [0.541,0.567],
+        [0.392,0.644],
+        [0.222,0.698]
+      ]
+    },
+    {
+      "id": "lounge",
+      "label": "Lounge",
+      "points": [
+        [0.068,0.363],
+        [0.260,0.306],
+        [0.294,0.406],
+        [0.159,0.518],
+        [0.091,0.534]
+      ]
+    }
+  ],
+  "uncertain_areas": [
+    {
+      "id": "sign",
+      "label": "Blocked view",
+      "points": [
+        [0.453,1.000],
+        [0.464,0.839],
+        [0.694,0.770],
+        [0.646,1.000]
+      ]
+    }
+  ]
+}

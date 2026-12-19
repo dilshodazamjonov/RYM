@@ -29,6 +29,14 @@ def imported_modules(module: str) -> set[str]:
         "delever_visitors.domain.runs",
         "delever_visitors.domain.queries",
         "delever_visitors.domain.event_batches",
+        "delever_visitors.domain.analytics.projection",
+        "delever_visitors.domain.analytics.timeseries",
+        "delever_visitors.domain.analytics.scope",
+        "delever_visitors.domain.actions",
+        "delever_visitors.domain.media",
+        "delever_visitors.domain.visitor_records",
+        "delever_visitors.domain.analytics.visitor_streams",
+        "delever_visitors.domain.analytics.session_board",
     ],
 )
 def test_domain_is_framework_independent(module: str) -> None:
@@ -43,6 +51,10 @@ def test_domain_is_framework_independent(module: str) -> None:
         "delever_visitors.api.app",
         "delever_visitors.infrastructure.database.repositories",
         "delever_visitors.cli.import_table_events",
+        "delever_visitors.cli.import_visitor_events",
+        "delever_visitors.application.analytics",
+        "delever_visitors.application.replay",
+        "delever_visitors.application.visitor_analytics",
     ],
 )
 def test_backend_imports_load_no_driver_or_gpu_library(module: str) -> None:

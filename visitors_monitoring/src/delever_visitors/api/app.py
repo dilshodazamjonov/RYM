@@ -20,7 +20,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from delever_visitors import __version__
 from delever_visitors.api.errors import install_exception_handlers
-from delever_visitors.api.routes import events, health, runs
+from delever_visitors.api.routes import (
+    analytics,
+    events,
+    health,
+    replay,
+    runs,
+    visitor_analytics,
+)
 from delever_visitors.core.logging_config import configure_logging, get_logger
 from delever_visitors.core.settings import ENV_PREFIX, Settings, default_env_file, load_settings
 from delever_visitors.infrastructure.database.engine import Database
@@ -33,6 +40,8 @@ Delever Vision visitor and table operations backend (Stage 2).
 * Registers analysis runs (recorded footage or live sessions).
 * Ingests normalised operational events atomically and idempotently.
 * Returns events in run-timeline order (`ts_ms`, then `event_id`).
+* Projects table states, cleaning incidents, visitor counts and time series at
+  any recording instant (`as_of_ms`) for synchronized replay (Stage 5B.1).
 
 **Local development only.** Authentication and WebSockets arrive in later
 stages. Timestamps are run-timeline milliseconds and do not depend on
@@ -82,4 +91,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(runs.router)
     app.include_router(events.router)
+    app.include_router(analytics.router)
+    if resolved.enable_stage_5b2:
+        # Needs migration 0002. Off by default so a 5B.1 database keeps working.
+        app.include_router(replay.router)
+        app.include_router(visitor_analytics.router)
     return app

@@ -6,18 +6,24 @@
                                                --weights models/visitors/<file>.pt
     python -m delever_visitors.vision frames   --video PATH --camera-id CAM --run-id RUN
                                                --at 0 30 60 [--grid] [--contact-sheet]
+    python -m delever_visitors.vision track    --video PATH --camera-id CAM --run-id RUN
+                                               --weights models/visitors/<file>.pt [--annotate]
+    python -m delever_visitors.vision track-replay --observations JSONL --run-id RUN
 
-`inspect`, `validate` and `frames` need neither model weights nor a GPU.
-`detect` writes `outputs/observations/<run>/<camera>.jsonl` and
+`inspect`, `validate`, `frames` and `track-replay` need neither model weights
+nor a GPU. `detect` writes `outputs/observations/<run>/<camera>.jsonl` and
 `outputs/reports/<run>/<camera>.json`; `frames` writes calibration stills to
-`outputs/calibration/<camera>/<run>/` (see `vision.calibration`).
+`outputs/calibration/<camera>/<run>/` (see `vision.calibration`). `track`
+writes the detection outputs plus anonymous person tracks
+(`outputs/tracks/<run>/...`, see `vision.tracking` and docs/tracking.md);
+`track-replay` tracks an existing observation file without the model.
 Live sources: `--webcam INDEX` or `--rtsp-env VAR` (the RTSP URL is read from
 an environment variable so credentials stay out of the command line).
 Nothing here connects to PostgreSQL. Results are printed as JSON on stdout;
 logs go to stderr.
 
 Exit codes: 0 success, 1 processing failure, 2 invalid arguments or settings,
-3 missing/unreadable input (video, weights, libraries), 4 output exists,
+3 missing/unreadable input (video, weights, libraries, observation files), 4 output exists,
 5 inference device unavailable, 6 `frames`: some requested times are beyond
 the end of the recording (the others were extracted), 130 cancelled.
 """
@@ -48,12 +54,15 @@ from delever_visitors.core.errors import (
     OutputExistsError,
     ProjectRootNotFoundError,
     TimestampError,
+    TrackingError,
+    TrackingInputError,
     VideoDecodeError,
     VideoOpenError,
     VideoSourceNotFoundError,
 )
 from delever_visitors.core.logging_config import configure_logging, get_logger
 from delever_visitors.core.settings import Settings, default_env_file, load_settings
+from delever_visitors.domain.frame_observations import FrameObservationRecord
 from delever_visitors.domain.observations import Detector
 from delever_visitors.vision.calibration import (
     DEFAULT_GRID_DIVISIONS,
@@ -83,12 +92,26 @@ from delever_visitors.vision.frames import (
     VideoFrame,
     check_metadata,
 )
-from delever_visitors.vision.pipeline import PipelineStats, ProcessingPipeline
+from delever_visitors.vision.pipeline import FrameAnnotator, PipelineStats, ProcessingPipeline
 from delever_visitors.vision.sampling import FrameSampler, SampleDecision, SamplingConfig
 from delever_visitors.vision.sources.capture import CaptureFactory, open_opencv_capture
 from delever_visitors.vision.sources.live import LiveVideoSource
 from delever_visitors.vision.sources.recorded import RecordedVideoSource
 from delever_visitors.vision.timestamps import TimestampMode, TimingStats
+from delever_visitors.vision.tracking.config import (
+    DEFAULT_HIGH_THRESHOLD,
+    DEFAULT_LOST_TRACK_MS,
+    DEFAULT_LOW_THRESHOLD,
+    DEFAULT_MATCH_THRESHOLD,
+    DEFAULT_NEW_TRACK_THRESHOLD,
+    DEFAULT_TRACKING_DETECTION_CONFIDENCE,
+    DEFAULT_TRACKING_IMAGE_SIZE,
+    DEFAULT_TRAIL_MS,
+    ImageSizeSource,
+    TrackingConfig,
+    validate_trail_ms,
+)
+from delever_visitors.vision.tracking.export import TrackingReport
 
 EXIT_OK: Final = 0
 EXIT_FAILURE: Final = 1
@@ -135,6 +158,30 @@ class VideoSource(Protocol):
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None: ...
+
+
+class FrameConsumer(Protocol):
+    """Receives every processed frame with its detection record (e.g. the tracking stage).
+
+    `start` is called once the source is open, the model is loaded and the
+    detection outputs are prepared; `add` follows for each processed frame,
+    after the record was written.
+    """
+
+    def start(self, metadata: SourceMetadata) -> None: ...
+
+    def add(self, frame: VideoFrame, record: FrameObservationRecord) -> None: ...
+
+
+class _FrameFanOut:
+    """Hands each processed frame to several consumers, in order."""
+
+    def __init__(self, *consumers: FrameAnnotator | None) -> None:
+        self._consumers = tuple(consumer for consumer in consumers if consumer is not None)
+
+    def add(self, frame: VideoFrame, record: FrameObservationRecord) -> None:
+        for consumer in self._consumers:
+            consumer.add(frame, record)
 
 
 # --- Sources ----------------------------------------------------------------------------
@@ -290,6 +337,7 @@ def run_detection(
     cancel: threading.Event | None = None,
     utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
     cv2_module: Any = None,
+    frame_consumer: FrameConsumer | None = None,
 ) -> RunReport:
     """Run person detection over one source and export observations and a report.
 
@@ -297,7 +345,9 @@ def run_detection(
     source, load the model, then process. `detector` and `source` default to
     the YOLO adapter and the source described by `job`; tests inject fakes.
     On failure the report (status `failed`) is written, the `.partial`
-    observations are kept and the error is re-raised.
+    observations are kept and the error is re-raised. `frame_consumer`
+    (tracking) receives every processed frame and record; the caller
+    finalises it after this function returns or raises.
     """
     paths = OutputPaths.for_run(job.output_dir, job.run_id, job.camera_id)
     if not job.overwrite and paths.existing():
@@ -314,18 +364,23 @@ def run_detection(
         metadata = video.open()
         active: Detector[Any] = detector or YoloPersonDetector.load(job.detector)
         paths.prepare(overwrite=job.overwrite)
+        if frame_consumer is not None:
+            frame_consumer.start(metadata)
         started_at = utc_now()
         sampler = FrameSampler(job.sampling)
         annotator = (
             AnnotatedVideoWriter(
                 paths.annotated_video,
                 paths.annotated_video_partial,
-                output_fps=_annotation_fps(metadata, job.sampling),
+                output_fps=annotation_fps(metadata, job.sampling),
                 cv2_module=cv2_module,
             )
             if job.annotate
             else None
         )
+        consumer: FrameAnnotator | None = annotator
+        if frame_consumer is not None:
+            consumer = _FrameFanOut(annotator, frame_consumer)
         with ObservationJsonlWriter(paths) as writer:
             pipeline = ProcessingPipeline(
                 run_id=job.run_id,
@@ -333,7 +388,7 @@ def run_detection(
                 sampler=sampler,
                 detector=active,
                 sink=writer,
-                annotator=annotator,
+                annotator=consumer,
                 cancel=cancel,
             )
 
@@ -389,12 +444,17 @@ def run_detection(
 # --- Report helpers ---------------------------------------------------------------------------
 
 
-def _annotation_fps(metadata: SourceMetadata, sampling: SamplingConfig) -> Fraction:
+def annotation_fps(metadata: SourceMetadata, sampling: SamplingConfig | None) -> Fraction:
+    """Output rate of debug videos: the source's nominal FPS when known."""
     if metadata.nominal_fps is not None and metadata.nominal_fps > 0:
         return Fraction(metadata.nominal_fps).limit_denominator(1001)
-    if sampling.target_fps is not None:
+    if sampling is not None and sampling.target_fps is not None:
         return Fraction(sampling.target_fps).limit_denominator(1001)
     return _FALLBACK_ANNOTATION_FPS
+
+
+# Former private name, kept for existing imports.
+_annotation_fps = annotation_fps
 
 
 def _end_reason(source: VideoSource, stats: PipelineStats) -> str | None:
@@ -570,6 +630,96 @@ def _add_sampling_arguments(parser: argparse.ArgumentParser, settings: Settings)
     parser.add_argument("--max-frames", type=int, help="stop after this many processed frames")
 
 
+def _add_detector_arguments(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    *,
+    confidence: float,
+    image_size: int | None,
+    image_size_help: str,
+) -> None:
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=settings.person_model_path,
+        help="local .pt weights (default: DELEVER_VISITORS_PERSON_MODEL_PATH)",
+    )
+    parser.add_argument("--device", default=settings.inference_device, help="auto|cpu|cuda|cuda:N")
+    parser.add_argument(
+        "--conf",
+        type=float,
+        default=confidence,
+        help="detection confidence threshold (default %(default)s)",
+    )
+    parser.add_argument("--iou", type=float, default=settings.person_detection_iou)
+    parser.add_argument("--imgsz", type=int, default=image_size, help=image_size_help)
+    parser.add_argument(
+        "--half",
+        action=argparse.BooleanOptionalAction,
+        default=settings.inference_half_precision,
+        help="FP16 inference (CUDA only)",
+    )
+
+
+def _add_tracking_arguments(parser: argparse.ArgumentParser, settings: Settings) -> None:
+    tracking = parser.add_argument_group("tracking (ByteTrack)")
+    tracking.add_argument(
+        "--track-high-thresh",
+        type=float,
+        default=DEFAULT_HIGH_THRESHOLD,
+        help="detections at or above this are matched first and may start tracks "
+        "(default %(default)s)",
+    )
+    tracking.add_argument(
+        "--track-low-thresh",
+        type=float,
+        default=DEFAULT_LOW_THRESHOLD,
+        help="detections above this and below the high threshold only extend tracked "
+        "tracks, never start one (default %(default)s)",
+    )
+    tracking.add_argument(
+        "--new-track-thresh",
+        type=float,
+        default=DEFAULT_NEW_TRACK_THRESHOLD,
+        help="minimum confidence to start a track, at least the high threshold "
+        "(default %(default)s)",
+    )
+    tracking.add_argument(
+        "--match-thresh",
+        type=float,
+        default=DEFAULT_MATCH_THRESHOLD,
+        help="first-association cost limit, 1 - IoU (default %(default)s)",
+    )
+    tracking.add_argument(
+        "--fuse-score",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="fuse the detection confidence into the first-association cost",
+    )
+    tracking.add_argument(
+        "--lost-track-ms",
+        type=int,
+        default=DEFAULT_LOST_TRACK_MS,
+        help="video time an unobserved track is kept for recovery (default %(default)s ms)",
+    )
+    outputs = parser.add_argument_group("outputs")
+    outputs.add_argument("--output-dir", type=Path, default=settings.output_dir)
+    outputs.add_argument("--overwrite", action="store_true", help="replace existing outputs")
+    outputs.add_argument(
+        "--annotate", action="store_true", help="also write an annotated tracking MP4"
+    )
+    outputs.add_argument(
+        "--trail-ms",
+        type=int,
+        help=f"trail of recent positions in the annotated video (default {DEFAULT_TRAIL_MS} ms)",
+    )
+    outputs.add_argument(
+        "--include-predicted",
+        action="store_true",
+        help="also write the predicted boxes of lost tracks (marked position_source=predicted)",
+    )
+
+
 def build_parser(settings: Settings) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m delever_visitors.vision",
@@ -592,21 +742,12 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     _add_source_arguments(detect)
     _add_sampling_arguments(detect, settings)
     detect.add_argument("--run-id", required=True, help="analysis run identifier, e.g. demo1")
-    detect.add_argument(
-        "--weights",
-        type=Path,
-        default=settings.person_model_path,
-        help="local .pt weights (default: DELEVER_VISITORS_PERSON_MODEL_PATH)",
-    )
-    detect.add_argument("--device", default=settings.inference_device, help="auto|cpu|cuda|cuda:N")
-    detect.add_argument("--conf", type=float, default=settings.person_detection_confidence)
-    detect.add_argument("--iou", type=float, default=settings.person_detection_iou)
-    detect.add_argument("--imgsz", type=int, default=settings.inference_image_size)
-    detect.add_argument(
-        "--half",
-        action=argparse.BooleanOptionalAction,
-        default=settings.inference_half_precision,
-        help="FP16 inference (CUDA only)",
+    _add_detector_arguments(
+        detect,
+        settings,
+        confidence=settings.person_detection_confidence,
+        image_size=settings.inference_image_size,
+        image_size_help="inference image size, multiple of 32 (default %(default)s)",
     )
     detect.add_argument("--output-dir", type=Path, default=settings.output_dir)
     detect.add_argument("--overwrite", action="store_true", help="replace existing outputs")
@@ -655,6 +796,59 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
         "--contact-sheet", action="store_true", help="also write one labelled overview image"
     )
     frames.add_argument("--overwrite", action="store_true", help="replace this run's stills")
+
+    track = commands.add_parser(
+        "track", help="detect people in a video and follow them with ByteTrack (anonymous IDs)"
+    )
+    _add_source_arguments(track)
+    _add_sampling_arguments(track, settings)
+    track.add_argument("--run-id", required=True, help="analysis run identifier, e.g. g421_trk1")
+    _add_detector_arguments(
+        track,
+        settings,
+        confidence=DEFAULT_TRACKING_DETECTION_CONFIDENCE,
+        image_size=None,
+        image_size_help=(
+            f"inference image size (default {DEFAULT_TRACKING_IMAGE_SIZE} on every device; "
+            "640 is about 1.8x faster on the CPU but fragments more tracks)"
+        ),
+    )
+    _add_tracking_arguments(track, settings)
+
+    replay = commands.add_parser(
+        "track-replay",
+        help="track people in an existing observation JSONL (no model, no GPU)",
+    )
+    replay.add_argument(
+        "--observations",
+        type=Path,
+        required=True,
+        help="observations/<run>/<camera>.jsonl written by detect or track",
+    )
+    replay.add_argument("--camera-id", help="expected camera (default: the camera in the file)")
+    replay.add_argument(
+        "--run-id", required=True, help="tracking run identifier (names the output folders)"
+    )
+    replay.add_argument(
+        "--target-fps",
+        type=float,
+        help="re-sample the records to this rate of video time (default: every record)",
+    )
+    replay.add_argument("--start-ms", type=int, help="first video time to track (inclusive)")
+    replay.add_argument("--end-ms", type=int, help="video time to stop at (exclusive)")
+    replay.add_argument("--max-frames", type=int, help="stop after this many tracked frames")
+    replay.add_argument(
+        "--video",
+        type=Path,
+        help="the recording the observations came from; only used to draw --annotate",
+    )
+    replay.add_argument(
+        "--timestamps",
+        choices=("auto", "frame_index"),
+        default="auto",
+        help="timestamp mode of --video; must match the detection run",
+    )
+    _add_tracking_arguments(replay, settings)
     return parser
 
 
@@ -741,9 +935,148 @@ def _sampling_config(args: argparse.Namespace) -> SamplingConfig:
     )
 
 
+def _tracking_config(args: argparse.Namespace) -> TrackingConfig:
+    return TrackingConfig(
+        high_threshold=args.track_high_thresh,
+        low_threshold=args.track_low_thresh,
+        new_track_threshold=args.new_track_thresh,
+        match_threshold=args.match_thresh,
+        fuse_score=bool(args.fuse_score),
+        lost_track_ms=args.lost_track_ms,
+    )
+
+
+def _trail_ms(args: argparse.Namespace) -> int:
+    if args.trail_ms is None:
+        return DEFAULT_TRAIL_MS
+    if not args.annotate:
+        raise ValueError("--trail-ms only applies to --annotate")
+    return validate_trail_ms(args.trail_ms)
+
+
+def _check_lost_track_ms(tracking: TrackingConfig, sampling: SamplingConfig) -> None:
+    interval = sampling.interval_ms
+    if interval is not None and tracking.lost_track_ms <= interval:
+        raise ValueError(
+            f"--lost-track-ms {tracking.lost_track_ms} must exceed the interval between "
+            f"processed frames ({float(interval):g} ms at {sampling.target_fps} FPS)"
+        )
+
+
+def _tracking_image_size(args: argparse.Namespace) -> tuple[int, ImageSizeSource]:
+    """--imgsz when given, else the tracking default (960) on every device."""
+    if args.imgsz is not None:
+        return int(args.imgsz), "explicit"
+    return DEFAULT_TRACKING_IMAGE_SIZE, "default"
+
+
+def _tracking_summary(report: TrackingReport) -> dict[str, Any]:
+    counts, diagnostics, performance = report.counts, report.diagnostics, report.performance
+    return {
+        "status": report.status,
+        "end_reason": report.end_reason,
+        "mode": report.source.mode,
+        "detection_image_size": report.source.detection_image_size,
+        "frames_processed": diagnostics.frames_processed,
+        "video_ms_processed": diagnostics.covered_ms,
+        "track_ids_created": counts.track_ids_created,
+        "confirmed_track_ids": counts.confirmed_track_ids,
+        "unconfirmed_track_ids": counts.unconfirmed_track_ids,
+        "short_lived_confirmed": counts.short_lived_confirmed,
+        "tracks_recovered": counts.tracks_recovered,
+        "mean_visible_confirmed_tracks": diagnostics.mean_visible_confirmed_tracks,
+        "max_visible_confirmed_tracks": diagnostics.max_visible_confirmed_tracks,
+        "low_confidence_matches": diagnostics.low_confidence_matches,
+        "tracking_ms_mean": performance.tracking_ms_mean,
+        "end_to_end_fps": performance.end_to_end_fps,
+        "wall_time_s": performance.wall_time_s,
+        "note": "track IDs are anonymous tracker identities, not visitors",
+        "outputs": report.outputs,
+        "warnings": list(report.warnings),
+    }
+
+
+def _run_track(
+    args: argparse.Namespace,
+    spec: SourceSpec,
+    sampling: SamplingConfig,
+    mode: TimestampMode,
+    cancel: threading.Event,
+) -> tuple[int, dict[str, Any]]:
+    # Deferred import: vision.tracking.run builds on this module.
+    from delever_visitors.vision.tracking.run import VideoTrackingJob, run_tracking_video
+
+    tracking = _tracking_config(args)
+    _check_lost_track_ms(tracking, sampling)
+    trail_ms = _trail_ms(args)
+    image_size, image_size_source = _tracking_image_size(args)
+    job = VideoTrackingJob(
+        detection=DetectionJob(
+            run_id=args.run_id,
+            camera_id=args.camera_id,
+            source=spec,
+            sampling=sampling,
+            detector=DetectorConfig(
+                weights=Path(args.weights),
+                device=args.device,
+                confidence=args.conf,
+                iou=args.iou,
+                image_size=image_size,
+                half=bool(args.half),
+            ),
+            output_dir=Path(args.output_dir),
+            overwrite=bool(args.overwrite),
+            annotate=False,
+            timestamp_mode=mode,
+        ),
+        tracking=tracking,
+        include_predicted=bool(args.include_predicted),
+        annotate=bool(args.annotate),
+        trail_ms=trail_ms,
+        image_size_source=image_size_source,
+    )
+    report = run_tracking_video(job, cancel=cancel)
+    return (EXIT_OK if report.status == "completed" else EXIT_CANCELLED), _tracking_summary(report)
+
+
+def _run_track_replay(
+    args: argparse.Namespace, cancel: threading.Event
+) -> tuple[int, dict[str, Any]]:
+    # Deferred import: vision.tracking.run builds on this module.
+    from delever_visitors.vision.tracking.run import ReplayJob, run_tracking_replay
+
+    mode: TimestampMode = "frame_index" if args.timestamps == "frame_index" else "auto"
+    sampling = SamplingConfig(
+        target_fps=args.target_fps,
+        start_ms=args.start_ms,
+        end_ms=args.end_ms,
+        max_frames=args.max_frames,
+    )
+    tracking = _tracking_config(args)
+    _check_lost_track_ms(tracking, sampling)
+    job = ReplayJob(
+        run_id=args.run_id,
+        observations=Path(args.observations).expanduser().resolve(),
+        tracking=tracking,
+        sampling=sampling,
+        output_dir=Path(args.output_dir),
+        camera_id=args.camera_id,
+        overwrite=bool(args.overwrite),
+        include_predicted=bool(args.include_predicted),
+        annotate=bool(args.annotate),
+        video=None if args.video is None else Path(args.video).expanduser().resolve(),
+        timestamp_mode=mode,
+        trail_ms=_trail_ms(args),
+    )
+    report = run_tracking_replay(job, cancel=cancel)
+    return (EXIT_OK if report.status == "completed" else EXIT_CANCELLED), _tracking_summary(report)
+
+
 def _run_command(args: argparse.Namespace, cancel: threading.Event) -> tuple[int, dict[str, Any]]:
     if args.command == "frames":
         return _run_frames(args)
+    if args.command == "track-replay":
+        return _run_track_replay(args, cancel)
     spec = source_spec_from_args(args)
     mode: TimestampMode = "frame_index" if args.timestamps == "frame_index" else "auto"
     if args.command == "inspect":
@@ -774,6 +1107,8 @@ def _run_command(args: argparse.Namespace, cancel: threading.Event) -> tuple[int
         )
     if unbounded_live:
         _logger.info("Live detection runs until Ctrl+C (or set --max-frames / --end-ms)")
+    if args.command == "track":
+        return _run_track(args, spec, sampling, mode, cancel)
     job = DetectionJob(
         run_id=args.run_id,
         camera_id=args.camera_id,
@@ -817,6 +1152,8 @@ def _run_command(args: argparse.Namespace, cancel: threading.Event) -> tuple[int
 _EXIT_CODES: Final[tuple[tuple[type[Exception], int], ...]] = (
     (OutputExistsError, EXIT_OUTPUT_EXISTS),
     (InferenceDeviceError, EXIT_DEVICE),
+    (TrackingInputError, EXIT_INPUT),
+    (TrackingError, EXIT_FAILURE),
     (VideoSourceNotFoundError, EXIT_INPUT),
     (VideoOpenError, EXIT_INPUT),
     (ModelWeightsError, EXIT_INPUT),

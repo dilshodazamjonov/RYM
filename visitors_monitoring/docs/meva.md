@@ -1,6 +1,6 @@
 # MEVA footage (Stage 3.5)
 
-Status: verified on WSL (CPU) on 2026-12-19; results, measurements and the visual review are in [stage_3_5_verification.md](stage_3_5_verification.md). **The G421 calibration recording (16-50-00) is not present yet** — the local file `… G421.r13 (1).avi` is a byte-identical copy of the main recording, not the calibration file.
+Status: verified on WSL (CPU) on 2026-12-19 with all three recordings; results, measurements, the visual review and the detector configuration comparison are in [stage_3_5_verification.md](stage_3_5_verification.md).
 
 ## Dataset and attribution
 
@@ -25,7 +25,7 @@ Rules:
 * The two G421 recordings share a camera (and later one camera configuration) but are different recording periods, so they always get **different run IDs**.
 * G420 gets its **own** camera configuration. G420 and G421 are not assumed to see the same entrance, and identities are never shared between them.
 * Tune and calibrate on `cafe_calibration.avi`. Keep `cafe_main.avi` for evaluation and the demo so results are not tuned on the evaluation footage.
-* Measured on the two available files: H.264, 1920×1072, 30 FPS, 9001 frames, 300 000 ms decoded span, container metadata consistent. OpenCV reports position 0 for the last two frames; the timestamper falls back to the exact index time for them (`timing.quality` = `mostly_exact`).
+* Measured on all three files: H.264, 1920×1072, 30 FPS, about 300 s (calibration 9002 frames, main and entrance 9001), container metadata consistent. OpenCV reports position 0 for the last two frames; the timestamper falls back to the exact index time for them (`timing.quality` = `mostly_exact`).
 * No camera geometry exists yet. Entrance lines, counter polygons and zones will be drawn from the extracted stills and stored per camera under `config/cameras/` in a later stage.
 
 ## Workflow

@@ -140,6 +140,12 @@ class Settings(BaseSettings):
     playback_speeds: tuple[PlaybackSpeed, ...] = (1.0, 2.0, 5.0, 10.0)
     default_playback_speed: PlaybackSpeed = 1.0
 
+    # --- Feature switches ------------------------------------------------------
+    # Stage 5B.2 routes (replay sessions, staff incident actions, run media, queue,
+    # heatmap and journey analytics). Off by default: they need migration 0002,
+    # and the Stage 5B.1 routes behave identically with the switch on or off.
+    enable_stage_5b2: bool = False
+
     # --- Validators ------------------------------------------------------------
     @field_validator("log_level", mode="before")
     @classmethod

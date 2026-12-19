@@ -180,3 +180,18 @@ class DetectionError(DeleverVisitorsError):
 
 class OutputExistsError(DeleverVisitorsError):
     """Output for this run and camera already exists (or is being written)."""
+
+
+# --- Tracking (Stage 4A) -------------------------------------------------------------
+
+
+class TrackingInputError(DeleverVisitorsError):
+    """Observation input for tracking is missing, malformed or inconsistent.
+
+    Examples: a JSONL line that is not a frame record, records of several
+    cameras in one file, or timestamps that do not increase.
+    """
+
+
+class TrackingError(DeleverVisitorsError):
+    """The tracker broke an invariant (for example it reissued a track identifier)."""

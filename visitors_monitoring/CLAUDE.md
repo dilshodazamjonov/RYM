@@ -11,10 +11,13 @@ Persistent instructions for development sessions. For project details, see READM
 
 ## Execution rules
 
-- Run no shell commands, Python, tests, linters, installs, `uv sync`/`uv lock`, Docker, migrations or model inference without explicit authorization in the current session.
-- Download nothing automatically: datasets, videos, weights or packages. Ask the user for the exact file and say where to place it.
-- Perform no Git operations unless explicitly asked.
-- Never claim that tests pass, that dependencies are compatible or that performance was measured unless it was actually run. Say "written, not run" when that is the case.
+- Permanent workflow (since 2026-12-19): in every stage, run the project's commands yourself without asking for routine confirmation. That covers Ruff, format checks, mypy, pytest, `uv` dependency installs for this project, inference and tracking experiments on local inputs, and inspecting the videos, images and reports they produce. Diagnose and fix defects, rerun failed checks until they pass or a genuine blocker remains, and update docs with measured results. Do not end a stage by handing the user commands to run when you can run them.
+- PostgreSQL integration tests use an isolated, temporary test database (for example a throwaway container from an existing local image). Remove only the resources you created; never touch a production database or unrelated containers.
+- Download no datasets, videos or model weights without explicit permission. Ask the user for the exact file and say where to place it.
+- No Git commits, pushes or destructive Git operations unless explicitly asked.
+- Preserve recordings, weights and earlier experiment outputs; give every new experiment a fresh run ID.
+- Never weaken tests, suppress errors or change expected results just to make checks pass.
+- Never claim that tests pass, that dependencies are compatible or that performance was measured unless it was actually run; report skipped and failed checks explicitly.
 - Never invent camera geometry, resolution, FPS, entrance lines or cashier zones.
 
 ## Team
@@ -65,6 +68,17 @@ Python 3.12.14 with uv (project-local `.venv`). FastAPI, Pydantic v2, pydantic-s
 - Files may carry their original MEVA names; never rename, move or modify footage, weights or experiment outputs.
 - Geometry (entrance lines, counter and queue polygons, zones) comes only from the user's review of extracted stills; never invent it.
 
+## Tracking conventions (Stage 4A)
+
+- Tracking lives in `vision/tracking/` (see docs/tracking.md). ByteTrack is Ultralytics' `BYTETracker` behind a thin adapter; never reimplement Kalman filtering, assignment or a tracker, and never add face, appearance, biometric or cross-camera identity.
+- One tracker instance per run and camera; no global tracking state. Track IDs are `<camera_id>-<n>`, unique within `(run_id, camera_id)` and never reused; they are tracker identities, never visitor counts.
+- Lifecycle timing is in video milliseconds (`lost_track_ms`); ByteTrack's frame buffer is disabled. Every processed frame, including empty ones, goes to the tracker in timeline order.
+- Observed positions are the detector's boxes; predicted positions of lost tracks are marked `position_source: "predicted"`, have no confidence and never count as observations. Low-confidence detections may only extend tracked tracks.
+- `track-replay` must never rerun YOLO; `track` reuses `run_detection` and keeps the detection outputs. No IDF1/HOTA/MOTA or identity-switch claims without ground truth.
+- Defaults (selected on the G421 calibration recording, docs/stage_4a_verification.md): detector conf 0.10, `track` imgsz 960 on every device, high/new 0.30, low 0.10, match 0.80, `lost_track_ms` 3000, 10 FPS. Change them only with a new calibration comparison.
+- The adapter depends on Ultralytics internals; `ultralytics` is bounded to `>=8.4.248,<8.5`. Widening it requires rerunning `pytest -m vision`.
+- Every tracking output must reconcile with `outputs/comparisons/stage_4a_tracking/scripts/verify_tracking.py`. Measured limits: fragmentation (same person, new ID) is common, crowded crossings can switch IDs, and `bottom_center` jumps when the detector alternates between partial and full boxes.
+
 ## Event compatibility (critical)
 
 - Otabek's JSONL format (`unoccupied_tables/handoff/INTEGRATION_CONTRACT.md`) is fixed. Do not ask him to change it.
@@ -77,4 +91,4 @@ Python 3.12.14 with uv (project-local `.venv`). FastAPI, Pydantic v2, pydantic-s
 
 ## Current stage
 
-Stage 1 (engineering foundation) was run and tested manually. Stage 2 (PostgreSQL schema, Alembic, ingestion, query services, FastAPI) was validated on WSL 2026-12-19: 586 tests passed (17 against PostgreSQL 18), Ruff and mypy strict clean; Windows untested. Stage 3 (video sources, timestamps, sampling, YOLO person adapter, JSONL export, worker CLI; see docs/vision.md) passed its unit and synthetic tests on WSL. Stage 3.5 (MEVA preparation, metadata check, detection statistics, calibration `frames` command) was verified on WSL/CPU on 2026-12-19 (docs/stage_3_5_verification.md): partial pass, because the G421 calibration recording (16-50-00) is not on disk (the "(1)" file is a duplicate of the main recording). Next is Stage 4 (visitor tracking), which waits for that recording or the user's decision, and for geometry drawn from the stills. Do not start a later stage unless asked.
+Stage 1 (engineering foundation) was run and tested manually. Stage 2 (PostgreSQL schema, Alembic, ingestion, query services, FastAPI) was validated on WSL 2026-12-19: 586 tests passed (17 against PostgreSQL 18), Ruff and mypy strict clean; Windows untested. Stage 3 (video sources, timestamps, sampling, YOLO person adapter, JSONL export, worker CLI; see docs/vision.md) passed its unit and synthetic tests on WSL. Stage 3.5 (MEVA preparation, metadata check, detection statistics, calibration `frames` command) was verified on WSL/CPU on 2026-12-19 (docs/stage_3_5_verification.md): pass for the WSL/CPU scope, including the calibration recording (stored under its MEVA name 16-50-00), Experiments A–C and a conf/imgsz comparison on calibration only (recommendation for tracking: imgsz 960, detector conf 0.10, tracker 0.30/0.10; CLI defaults unchanged). PostgreSQL integration tests and the RTX 4060 path were not run. Stage 4A (anonymous multi-object tracking: `vision/tracking/`, `domain/tracks.py`, CLI `track` / `track-replay`, docs/tracking.md) was verified on WSL/CPU on 2026-12-19 (docs/stage_4a_verification.md): pass, with 1015 unit/API, 35 vision and 17 PostgreSQL tests, reconciled replays and direct runs, and a 24-run calibration matrix that selected the defaults; CUDA untested. Stage 4B (geometry, visitor counting, queues, business events) needs the user's geometry from the calibration grid stills; it must count filtered bottom-centre line crossings, never unique track IDs. Stage 4C (docs/stage_4c_verification.md, 2026-12-19) froze pipeline D (BoT-SORT without Re-ID/GMC via `experiments tracker-replay` + `experimental/G421.R_recommended.json`) on calibration and evaluated it once on the held-out `cafe_main` against a frozen manual reference (`outputs/stage_4c/main_reference/`): 2/2 entries, 1 false and 1 missed exit, 5/8 queue-to-counter transitions; queue length, waiting time and visit metrics are not supported. `cafe_main` has now been seen: never tune on it. Do not start a later stage unless asked.

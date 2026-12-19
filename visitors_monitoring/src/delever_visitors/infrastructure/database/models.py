@@ -28,6 +28,7 @@ from typing import Any, Final
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Double,
@@ -36,6 +37,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    UniqueConstraint,
     func,
     text,
 )
@@ -153,3 +155,213 @@ class OperationalEventRecord(Base):
 
 ANALYSIS_RUNS: Final[Table] = Base.metadata.tables[AnalysisRunRecord.__tablename__]
 OPERATIONAL_EVENTS: Final[Table] = Base.metadata.tables[OperationalEventRecord.__tablename__]
+
+
+# --- Stage 5B.2: replay sessions, staff actions, media, visitor analytics ---------------
+#
+# Additive tables only (migration 0002). Nothing above reads them, so a database at
+# revision 0001 keeps serving the Stage 5B.1 routes unchanged.
+
+INCIDENT_ACTION_TYPES: Final = ("acknowledge", "still_in_use")
+VISITOR_STREAMS: Final = ("sessions", "zone_interactions", "queue_samples", "spatial_observations")
+
+
+def _run_fk() -> ForeignKey:
+    return ForeignKey("analysis_runs.run_id")
+
+
+class ReplaySessionRecord(Base):
+    """A shared demo replay: staff actions belong to one session, never to the run."""
+
+    __tablename__ = "replay_sessions"
+    __table_args__ = (Index("ix_replay_sessions_run_id_created_at", "run_id", "created_at"),)
+
+    session_id: Mapped[str] = mapped_column(String(64, collation="C"), primary_key=True)
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk())
+    label: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IncidentActionRecord(Base):
+    """One staff action on a cleaning incident inside a replay session (audit row)."""
+
+    __tablename__ = "incident_actions"
+    __table_args__ = (
+        CheckConstraint("action_type IN ('acknowledge', 'still_in_use')", name="action_type_valid"),
+        CheckConstraint("recording_ts_ms >= 0", name="recording_ts_ms_non_negative"),
+        # A retried request (same key) finds its earlier result.
+        UniqueConstraint("session_id", "idempotency_key", name="uq_incident_actions_idempotency"),
+        # At most one claim and one review request per incident and session.
+        UniqueConstraint(
+            "session_id", "camera_id", "incident_id", "action_type", name="uq_incident_actions_once"
+        ),
+        Index(
+            "ix_incident_actions_session_incident_ts",
+            "session_id",
+            "camera_id",
+            "incident_id",
+            "recording_ts_ms",
+        ),
+    )
+
+    action_id: Mapped[str] = mapped_column(String(64, collation="C"), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64, collation="C"), ForeignKey("replay_sessions.session_id")
+    )
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk())
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    incident_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    table_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    action_type: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[str] = mapped_column(String(128))
+    actor_verified: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    recording_ts_ms: Mapped[int] = mapped_column(BigInteger)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_fingerprint: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RunMediaRecord(Base):
+    """Verified recording timing of one camera in a run (no file paths are stored)."""
+
+    __tablename__ = "run_media"
+    __table_args__ = (
+        CheckConstraint("duration_ms >= 0", name="duration_ms_non_negative"),
+        CheckConstraint(
+            "coverage_start_ms >= 0 AND coverage_end_ms >= coverage_start_ms",
+            name="coverage_valid",
+        ),
+        CheckConstraint("jsonb_typeof(source) = 'object'", name="source_is_object"),
+    )
+
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk(), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    media_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    duration_verified: Mapped[bool] = mapped_column(Boolean)
+    offset_ms: Mapped[int] = mapped_column(BigInteger)
+    coverage_start_ms: Mapped[int | None] = mapped_column(BigInteger)
+    coverage_end_ms: Mapped[int | None] = mapped_column(BigInteger)
+    frame_count: Mapped[int | None] = mapped_column(BigInteger)
+    nominal_fps: Mapped[float | None] = mapped_column(Double)
+    source: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VisitorStreamImportRecord(Base):
+    """Which Stage 4B analytical streams a run/camera holds, with provenance."""
+
+    __tablename__ = "visitor_stream_imports"
+    __table_args__ = (
+        CheckConstraint(
+            "stream IN ('sessions', 'zone_interactions', 'queue_samples', 'spatial_observations')",
+            name="stream_valid",
+        ),
+        CheckConstraint("jsonb_typeof(provenance) = 'object'", name="provenance_is_object"),
+    )
+
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk(), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    stream: Mapped[str] = mapped_column(String(32), primary_key=True)
+    record_count: Mapped[int] = mapped_column(BigInteger)
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    source_name: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class VisitorSessionRecord(Base):
+    __tablename__ = "visitor_sessions"
+    __table_args__ = (
+        Index(
+            "ix_visitor_sessions_run_id_camera_id_first_observed_ts_ms",
+            "run_id",
+            "camera_id",
+            "first_observed_ts_ms",
+        ),
+    )
+
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk(), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    track_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    first_observed_ts_ms: Mapped[int] = mapped_column(BigInteger)
+    last_observed_ts_ms: Mapped[int] = mapped_column(BigInteger)
+    record: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class VisitorZoneStayRecord(Base):
+    __tablename__ = "visitor_zone_stays"
+    __table_args__ = (
+        Index(
+            "ix_visitor_zone_stays_run_id_camera_id_start_ts_ms",
+            "run_id",
+            "camera_id",
+            "start_ts_ms",
+        ),
+    )
+
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk(), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    interaction_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    zone_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH))
+    start_ts_ms: Mapped[int] = mapped_column(BigInteger)
+    end_ts_ms: Mapped[int] = mapped_column(BigInteger)
+    record: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class VisitorQueueSampleRecord(Base):
+    __tablename__ = "visitor_queue_samples"
+
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk(), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    zone_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    ts_ms: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Occurrence index among samples of one zone at the same ts_ms, in file order
+    # (Stage 4B writes a second, forced sample at the final timestamp after closing
+    # every session at recording end; both are kept).
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    candidates: Mapped[int] = mapped_column(BigInteger)
+    waiting: Mapped[int] = mapped_column(BigInteger)
+
+
+class VisitorSpatialBinRecord(Base):
+    __tablename__ = "visitor_spatial_bins"
+    __table_args__ = (
+        CheckConstraint("x >= 0 AND x <= 1 AND y >= 0 AND y <= 1", name="position_normalized"),
+        CheckConstraint("weight_ms >= 0 AND bin_end_ts_ms > bin_start_ts_ms", name="bin_valid"),
+        Index(
+            "ix_visitor_spatial_bins_run_id_camera_id_bin_start_ts_ms",
+            "run_id",
+            "camera_id",
+            "bin_start_ts_ms",
+        ),
+    )
+
+    run_id: Mapped[str] = mapped_column(_ordered_identifier(), _run_fk(), primary_key=True)
+    camera_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    track_id: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    bin_start_ts_ms: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # session_id or "" (the producer splits a bin when the track's session changes).
+    session_key: Mapped[str] = mapped_column(String(IDENTIFIER_LENGTH), primary_key=True)
+    bin_end_ts_ms: Mapped[int] = mapped_column(BigInteger)
+    session_id: Mapped[str | None] = mapped_column(String(IDENTIFIER_LENGTH))
+    x: Mapped[float] = mapped_column(Double)
+    y: Mapped[float] = mapped_column(Double)
+    weight_ms: Mapped[int] = mapped_column(BigInteger)
+    samples: Mapped[int] = mapped_column(BigInteger)
+    zones: Mapped[list[str]] = mapped_column(JSONB)
+
+
+REPLAY_SESSIONS: Final[Table] = Base.metadata.tables["replay_sessions"]
+INCIDENT_ACTIONS: Final[Table] = Base.metadata.tables["incident_actions"]
+RUN_MEDIA: Final[Table] = Base.metadata.tables["run_media"]
+VISITOR_STREAM_IMPORTS: Final[Table] = Base.metadata.tables["visitor_stream_imports"]
+VISITOR_SESSIONS: Final[Table] = Base.metadata.tables["visitor_sessions"]
+VISITOR_ZONE_STAYS: Final[Table] = Base.metadata.tables["visitor_zone_stays"]
+VISITOR_QUEUE_SAMPLES: Final[Table] = Base.metadata.tables["visitor_queue_samples"]
+VISITOR_SPATIAL_BINS: Final[Table] = Base.metadata.tables["visitor_spatial_bins"]

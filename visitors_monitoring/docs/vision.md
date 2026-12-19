@@ -2,7 +2,7 @@
 
 Status: verified on WSL/CPU on 2026-12-19, including real MEVA footage and YOLO11n inference; see [stage_3_5_verification.md](stage_3_5_verification.md). The RTX 4060 GPU path is not yet tested. No accuracy, latency or throughput figure in this project is a measurement until a run's report says so. MEVA-specific workflow: [meva.md](meva.md).
 
-The worker is independent of FastAPI and PostgreSQL. It turns a recording or a live camera into per-frame person observations (JSONL) and a run report. Tracking, visitor identities, line crossings, cashier visits, trajectories and heatmaps are Stage 4.
+The worker is independent of FastAPI and PostgreSQL. It turns a recording or a live camera into per-frame person observations (JSONL) and a run report. Anonymous multi-object tracking (Stage 4A: `track`, `track-replay`) is described in [tracking.md](tracking.md). Visitor counting, line crossings, cashier visits, queues and heatmaps are Stage 4B and later.
 
 ## Architecture
 
@@ -29,7 +29,8 @@ flowchart LR
 | `vision/pipeline.py` | Orchestration with injectable source, detector, sinks, clock and cancel event |
 | `vision/export/` | Output paths and overwrite protection, streaming JSONL, run report, annotated video |
 | `vision/calibration.py` | Nearest-frame still extraction, coordinate grid, contact sheet, manifest |
-| `vision/worker.py` | CLI (`inspect`, `validate`, `detect`, `frames`) and `run_detection` |
+| `vision/worker.py` | CLI (`inspect`, `validate`, `detect`, `frames`, `track`, `track-replay`) and `run_detection` |
+| `vision/tracking/` | Stage 4A anonymous tracking (ByteTrack adapter, lifecycle, exports); see [tracking.md](tracking.md) |
 
 Dependency isolation: OpenCV, PyTorch and Ultralytics are imported lazily by `vision/optional_deps.py` when a command needs them. Importing any module loads no library, model or GPU; the API never imports `delever_visitors.vision`. Without the `vision` extra the backend and the lightweight tests work; vision commands then fail with "Install the vision extra" (exit code 3).
 

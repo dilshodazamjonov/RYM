@@ -1,0 +1,6 @@
+{"schema_version":"1.0","event_id":"v_G901-1_2000_5fb613e20d","run_id":"syn_streams_s5b2","camera_id":"G901","ts_ms":2000,"source":"visitor_pipeline","track_id":"G901-1","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_G901-2_5000_4abd62ba6d","run_id":"syn_streams_s5b2","camera_id":"G901","ts_ms":5000,"source":"visitor_pipeline","track_id":"G901-2","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_G901-1_21000_ad88c8b27d","run_id":"syn_streams_s5b2","camera_id":"G901","ts_ms":21000,"source":"visitor_pipeline","track_id":"G901-1","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_G901-3_20000_3e604eb574","run_id":"syn_streams_s5b2","camera_id":"G901","ts_ms":20000,"source":"visitor_pipeline","track_id":"G901-3","type":"track_lost"}
+{"schema_version":"1.0","event_id":"v_G901-2_30000_677d0d4d0b","run_id":"syn_streams_s5b2","camera_id":"G901","ts_ms":30000,"source":"visitor_pipeline","track_id":"G901-2","zone_id":"door","type":"exited"}
+{"schema_version":"1.0","event_id":"v_G901-1_40000_23f77c02a3","run_id":"syn_streams_s5b2","camera_id":"G901","ts_ms":40000,"source":"visitor_pipeline","track_id":"G901-1","zone_id":"door","type":"exited"}

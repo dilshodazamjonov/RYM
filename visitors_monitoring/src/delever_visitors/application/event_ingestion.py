@@ -33,6 +33,7 @@ from delever_visitors.core.errors import EventConflictError, RunNotFoundError
 from delever_visitors.core.logging_config import get_logger
 from delever_visitors.domain.event_batches import (
     IngestionResult,
+    PreparedBatch,
     find_conflicting_event_ids,
     prepare_event_batch,
 )
@@ -62,21 +63,8 @@ class EventIngestionService:
             if run is None:
                 raise RunNotFoundError(run_id)
             ensure_run_accepts_events(run)
+            result = await self.ingest_prepared(batch)
 
-            inserted = await self._events.insert_new(batch.unique_events)
-            skipped = [event for event in batch.unique_events if event.event_id not in inserted]
-            if skipped:
-                stored = await self._events.get_by_ids(run_id, [e.event_id for e in skipped])
-                missing = sorted({event.event_id for event in skipped} - stored.keys())
-                if missing:
-                    raise StoredEventMissingError(
-                        f"{len(missing)} existing event(s) of run {run_id!r} are not visible"
-                    )
-                conflicts = find_conflicting_event_ids(skipped, stored)
-                if conflicts:
-                    raise EventConflictError(run_id, conflicts, scope="stored")
-
-        result = IngestionResult(run_id=run_id, received=batch.received, inserted=len(inserted))
         _logger.info(
             "Ingested run %s: received=%d inserted=%d duplicates=%d",
             run_id,
@@ -85,3 +73,24 @@ class EventIngestionService:
             result.duplicates,
         )
         return result
+
+    async def ingest_prepared(self, batch: PreparedBatch) -> IngestionResult:
+        """Steps 3-4 inside the caller's transaction.
+
+        The caller must already hold a lock on the run row (`share` or `update`)
+        and have checked that the run accepts events.
+        """
+        run_id = batch.run_id
+        inserted = await self._events.insert_new(batch.unique_events)
+        skipped = [event for event in batch.unique_events if event.event_id not in inserted]
+        if skipped:
+            stored = await self._events.get_by_ids(run_id, [e.event_id for e in skipped])
+            missing = sorted({event.event_id for event in skipped} - stored.keys())
+            if missing:
+                raise StoredEventMissingError(
+                    f"{len(missing)} existing event(s) of run {run_id!r} are not visible"
+                )
+            conflicts = find_conflicting_event_ids(skipped, stored)
+            if conflicts:
+                raise EventConflictError(run_id, conflicts, scope="stored")
+        return IngestionResult(run_id=run_id, received=batch.received, inserted=len(inserted))

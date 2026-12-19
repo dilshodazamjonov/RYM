@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "camera_id": "SYN1",
+  "status": "draft",
+  "geometry_source": "SYNTHETIC test geometry for unit tests only; not a real camera",
+  "frame_width": 1000,
+  "frame_height": 1000,
+  "gates": [
+    {
+      "gate_id": "door",
+      "label": "synthetic main door (inside is below y=0.30)",
+      "threshold": [[0.40, 0.30], [0.60, 0.30]],
+      "interior": [[0.40, 0.38], [0.60, 0.38]],
+      "enabled": true,
+      "counting": true
+    },
+    {
+      "gate_id": "side_door",
+      "label": "synthetic unverified door (inside is left of x=0.90)",
+      "threshold": [[0.90, 0.40], [0.90, 0.55]],
+      "interior": [[0.84, 0.40], [0.84, 0.55]],
+      "enabled": true,
+      "counting": false
+    }
+  ],
+  "zones": [
+    {"zone_id": "counter", "kind": "counter", "min_dwell_ms": 3000,
+     "polygon": [[0.05, 0.50], [0.28, 0.50], [0.28, 0.70], [0.05, 0.70]]},
+    {"zone_id": "queue", "kind": "queue",
+     "polygon": [[0.28, 0.52], [0.55, 0.52], [0.55, 0.72], [0.28, 0.72]]},
+    {"zone_id": "coffee", "kind": "coffee",
+     "polygon": [[0.65, 0.42], [0.80, 0.42], [0.80, 0.58], [0.65, 0.58]]},
+    {"zone_id": "seating", "kind": "seating",
+     "polygon": [[0.55, 0.75], [0.95, 0.75], [0.95, 0.95], [0.55, 0.95]]},
+    {"zone_id": "lounge", "kind": "lounge",
+     "polygon": [[0.80, 0.80], [0.95, 0.80], [0.95, 0.95], [0.80, 0.95]]},
+    {"zone_id": "sign", "kind": "occlusion",
+     "polygon": [[0.10, 0.80], [0.30, 0.80], [0.30, 0.95], [0.10, 0.95]]},
+    {"zone_id": "street", "kind": "exterior",
+     "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 0.22], [0.0, 0.22]]}
+  ]
+}

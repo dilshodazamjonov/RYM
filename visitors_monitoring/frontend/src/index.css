@@ -1,0 +1,217 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * RYM tokens.
+ * Canvas is a warm off-white, text is deep green. Status colours always travel
+ * with a text label or symbol: amber = check needed, violet = in progress,
+ * green = confirmed good, slate = unknown / review.
+ */
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-brand: var(--brand);
+  --color-mint: var(--mint);
+  --color-check: var(--check);
+  --color-check-soft: var(--check-soft);
+  --color-check-fill: var(--check-fill);
+  --color-check-edge: var(--check-edge);
+  --color-progress: var(--progress);
+  --color-progress-soft: var(--progress-soft);
+  --color-progress-fill: var(--progress-fill);
+  --color-progress-edge: var(--progress-edge);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-good-fill: var(--good-fill);
+  --color-good-edge: var(--good-edge);
+  --color-unknown: var(--unknown);
+  --color-unknown-soft: var(--unknown-soft);
+  --color-unknown-edge: var(--unknown-edge);
+  --color-sample: var(--sample);
+  --color-sample-soft: var(--sample-soft);
+  --color-live: var(--live);
+  --color-live-soft: var(--live-soft);
+  --color-canvas-2: var(--canvas-2);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  --background: #f6f7f4;
+  --foreground: #152f2d;
+  --card: #ffffff;
+  --card-foreground: #152f2d;
+  --popover: #ffffff;
+  --popover-foreground: #152f2d;
+  --primary: #152f2d;
+  --primary-foreground: #ffffff;
+  --secondary: #eff2ee;
+  --secondary-foreground: #152f2d;
+  --muted: #eff2ee;
+  --muted-foreground: #53635f;
+  --accent: #e2f1ed;
+  --accent-foreground: #00634f;
+  --destructive: #b3261e;
+  --border: #dfe5e1;
+  --input: #cfd8d3;
+  --ring: #117a78;
+  --chart-1: #00634f;
+  --chart-2: #c2e1d5;
+  --chart-3: #9dceb6;
+  --chart-4: #2f785f;
+  --chart-5: #0b604e;
+  --radius: 0.75rem;
+
+  --brand: #00634f;
+  --mint: #b2f0cd;
+  --canvas-2: #eef1ec;
+
+  /* Check needed (amber). Text colour passes 4.5:1 on white and on soft. */
+  --check: #a8440b;
+  --check-soft: #fff4e6;
+  --check-fill: #ffdaaa;
+  --check-edge: #d86b19;
+  /* In progress (violet). */
+  --progress: #514895;
+  --progress-soft: #f1effd;
+  --progress-fill: #e1defb;
+  --progress-edge: #8076ba;
+  /* Occupied / confirmed good (green). */
+  --good: #0f5a46;
+  --good-soft: #e6f3ed;
+  --good-fill: #d1e9df;
+  --good-edge: #408671;
+  /* Unknown / review (slate). */
+  --unknown: #3d5963;
+  --unknown-soft: #eceff1;
+  --unknown-edge: #7c898d;
+  /* Provenance. */
+  --sample: #7a4d17;
+  --sample-soft: #f5eee2;
+  --live: #0d5c73;
+  --live-soft: #e3f1f5;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  body {
+    @apply bg-background text-foreground;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="radio"] {
+    touch-action: manipulation;
+  }
+}
+
+@layer utilities {
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+  .floor-dots {
+    background-color: #f6f7f3;
+    background-image: radial-gradient(#d8dfda 1px, transparent 1.2px);
+    background-size: 16px 16px;
+    background-position: 4px 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Floor map interaction states (SVG). */
+.map-fill {
+  transition: fill 200ms ease, stroke 200ms ease;
+}
+.map-ring {
+  transition: opacity 180ms ease;
+}
+.map-focus {
+  transition: stroke 150ms ease;
+}
+.map-table:hover .map-fill {
+  filter: brightness(0.97);
+}
+.map-table:focus-visible .map-focus {
+  stroke: var(--ring);
+  stroke-width: 3px;
+}
+.map-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: map-pulse 1.6s ease-out 3;
+  opacity: 0;
+}
+@keyframes map-pulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+/* Illustration fades. */
+.scene-fade {
+  transition: opacity 200ms ease;
+}
+.scene-stroke {
+  transition: stroke 200ms ease;
+}

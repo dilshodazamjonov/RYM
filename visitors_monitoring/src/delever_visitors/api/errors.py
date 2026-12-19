@@ -20,6 +20,7 @@ from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from delever_visitors.application.visitor_import import VisitorStreamConflictError
 from delever_visitors.core.errors import (
     DatabaseConfigurationError,
     DatabaseUnavailableError,
@@ -34,18 +35,41 @@ from delever_visitors.core.errors import (
     RunNotWritableError,
 )
 from delever_visitors.core.logging_config import get_logger
+from delever_visitors.domain.actions import (
+    IdempotencyConflictError,
+    IncidentCameraMismatchError,
+    IncidentNotFoundError,
+    InvalidIncidentActionError,
+    ReplaySessionConflictError,
+    ReplaySessionNotFoundError,
+)
+from delever_visitors.domain.analytics.errors import (
+    AnalyticsQueryTooLargeError,
+    CameraSelectionRequiredError,
+)
+from delever_visitors.domain.media import RunMediaConflictError
 
 _logger = get_logger(__name__)
 
 # Most specific first: the first matching entry wins.
 _APPLICATION_ERRORS: Final[tuple[tuple[type[DeleverVisitorsError], int, str], ...]] = (
     (RunNotFoundError, 404, "run_not_found"),
+    (ReplaySessionNotFoundError, 404, "replay_session_not_found"),
+    (IncidentNotFoundError, 404, "incident_not_found"),
+    (ReplaySessionConflictError, 409, "replay_session_conflict"),
+    (InvalidIncidentActionError, 409, "invalid_incident_action"),
+    (IdempotencyConflictError, 409, "idempotency_conflict"),
+    (VisitorStreamConflictError, 409, "visitor_stream_conflict"),
+    (RunMediaConflictError, 409, "run_media_conflict"),
+    (IncidentCameraMismatchError, 422, "incident_camera_mismatch"),
     (RunAlreadyExistsError, 409, "run_already_exists"),
     (InvalidRunTransitionError, 409, "invalid_run_transition"),
     (RunNotWritableError, 409, "run_not_writable"),
     (EventConflictError, 409, "event_conflict"),
     (EventRunMismatchError, 422, "event_run_mismatch"),
     (InvalidCursorError, 422, "invalid_cursor"),
+    (CameraSelectionRequiredError, 422, "camera_required"),
+    (AnalyticsQueryTooLargeError, 422, "analytics_scope_too_large"),
     (InvalidQueryError, 422, "invalid_query"),
     (DatabaseConfigurationError, 503, "database_not_configured"),
     (DatabaseUnavailableError, 503, "database_unavailable"),
@@ -76,6 +100,14 @@ def _details_for(exc: DeleverVisitorsError) -> dict[str, Any] | None:
         return {"current": exc.current, "requested": exc.requested}
     if isinstance(exc, RunNotWritableError):
         return {"status": exc.status}
+    if isinstance(exc, InvalidIncidentActionError):
+        return dict(exc.details)
+    if isinstance(exc, IncidentCameraMismatchError):
+        return {"cameras": list(exc.cameras)}
+    if isinstance(exc, CameraSelectionRequiredError):
+        return {"cameras": list(exc.cameras)}
+    if isinstance(exc, AnalyticsQueryTooLargeError):
+        return {"max_events": exc.limit}
     return None
 
 

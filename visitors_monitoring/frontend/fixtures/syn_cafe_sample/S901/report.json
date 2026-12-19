@@ -1,0 +1,69 @@
+{
+  "schema_version": "1.0",
+  "run_id": "syn_cafe_sample",
+  "camera_id": "S901",
+  "status": "completed",
+  "note": "SYNTHETIC demo sample: scripted visitors on an invented floor plan; not CV output",
+  "input": {
+    "config_path": "frontend/fixtures/syn_cafe_sample/SYNTHETIC",
+    "config_status": "synthetic",
+    "geometry_source": "synthetic",
+    "tracking_run_id": "syn_cafe_sample_tracks"
+  },
+  "effective_config": {
+    "thresholds": {
+      "crossing": {
+        "max_completion_ms": 10000
+      },
+      "zones": {
+        "enter_ms": 600,
+        "exit_ms": 1000,
+        "min_dwell_ms": 2000,
+        "max_gap_ms": 1500
+      },
+      "queue": {
+        "sample_interval_ms": 1000,
+        "service_link_ms": 5000
+      },
+      "sessions": {
+        "track_retention_ms": 5000
+      },
+      "spatial": {
+        "bin_ms": 1000,
+        "max_weight_ms": 1000
+      }
+    },
+    "zones": [
+      {
+        "zone_id": "counter",
+        "kind": "counter",
+        "min_dwell_ms": 3000
+      },
+      {
+        "zone_id": "queue",
+        "kind": "queue",
+        "min_dwell_ms": null
+      },
+      {
+        "zone_id": "lounge",
+        "kind": "lounge",
+        "min_dwell_ms": null
+      }
+    ]
+  },
+  "counts": {
+    "counting_gates": [
+      "door"
+    ]
+  },
+  "diagnostics": {
+    "processing": {
+      "first_ts_ms": 0,
+      "last_ts_ms": 180000,
+      "max_record_gap_ms": 100
+    }
+  },
+  "warnings": [
+    "synthetic"
+  ]
+}

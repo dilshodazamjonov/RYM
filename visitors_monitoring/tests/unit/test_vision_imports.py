@@ -45,6 +45,10 @@ def run_python(code: str) -> subprocess.CompletedProcess[str]:
         "delever_visitors.vision.sources.live",
         "delever_visitors.vision.export.annotated",
         "delever_visitors.vision.calibration",
+        "delever_visitors.domain.tracks",
+        "delever_visitors.vision.tracking.bytetrack",
+        "delever_visitors.vision.tracking.annotate",
+        "delever_visitors.vision.tracking.run",
     ],
 )
 def test_modules_import_without_vision_libraries(module: str) -> None:
@@ -57,8 +61,10 @@ def test_modules_import_without_vision_libraries(module: str) -> None:
 def test_missing_library_gives_a_clear_error() -> None:
     code = """
 from delever_visitors.core.errors import OptionalDependencyError
-from delever_visitors.vision.optional_deps import import_cv2, import_torch, import_ultralytics
-for loader in (import_cv2, import_torch, import_ultralytics):
+from delever_visitors.vision.optional_deps import (
+    import_bytetrack, import_cv2, import_torch, import_ultralytics,
+)
+for loader in (import_cv2, import_torch, import_ultralytics, import_bytetrack):
     try:
         loader()
     except OptionalDependencyError as exc:

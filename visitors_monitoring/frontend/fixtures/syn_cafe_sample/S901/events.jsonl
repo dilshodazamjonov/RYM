@@ -1,0 +1,17 @@
+{"schema_version":"1.0","event_id":"v_S901-1_1000_29fa3e1445","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":1000,"source":"visitor_pipeline","track_id":"S901-1","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_S901-2_8000_065cdb5208","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":8000,"source":"visitor_pipeline","track_id":"S901-2","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_S901-1_12000_e9810683a8","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":12000,"source":"visitor_pipeline","track_id":"S901-1","zone_id":"door","type":"exited"}
+{"schema_version":"1.0","event_id":"v_S901-3_20000_79d89b44ca","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":20000,"source":"visitor_pipeline","track_id":"S901-3","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_S901-2_31000_f92cc300b7","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":31000,"source":"visitor_pipeline","track_id":"S901-2","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_S901-4_35000_0b1bdc127d","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":35000,"source":"visitor_pipeline","track_id":"S901-4","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_S901-3_42000_e6eb22785f","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":42000,"source":"visitor_pipeline","track_id":"S901-3","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_S901-3_60000_0b54854426","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":60000,"source":"visitor_pipeline","track_id":"S901-3","zone_id":"door","type":"exited"}
+{"schema_version":"1.0","event_id":"v_S901-5_70000_ac898aa28b","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":70000,"source":"visitor_pipeline","track_id":"S901-5","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_S901-5_89000_5697d24eb0","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":89000,"source":"visitor_pipeline","track_id":"S901-5","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_S901-2_96000_23fbaee9f6","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":96000,"source":"visitor_pipeline","track_id":"S901-2","zone_id":"door","type":"exited"}
+{"schema_version":"1.0","event_id":"v_S901-6_110000_f59ef3c007","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":110000,"source":"visitor_pipeline","track_id":"S901-6","zone_id":"door","type":"entered"}
+{"schema_version":"1.0","event_id":"v_S901-5_120000_3d0aa6155b","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":120000,"source":"visitor_pipeline","track_id":"S901-5","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_S901-4_134000_907c10ec2f","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":134000,"source":"visitor_pipeline","track_id":"S901-4","type":"track_lost"}
+{"schema_version":"1.0","event_id":"v_S901-5_140000_4a796f6599","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":140000,"source":"visitor_pipeline","track_id":"S901-5","zone_id":"door","type":"exited"}
+{"schema_version":"1.0","event_id":"v_S901-6_150000_f6e29855ab","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":150000,"source":"visitor_pipeline","track_id":"S901-6","zone_id":"counter","type":"cashier_visited"}
+{"schema_version":"1.0","event_id":"v_S901-7_160000_4d3ef61808","run_id":"syn_cafe_sample","camera_id":"S901","ts_ms":160000,"source":"visitor_pipeline","track_id":"S901-7","zone_id":"door","type":"entered"}

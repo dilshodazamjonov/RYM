@@ -1,0 +1,160 @@
+import { BarChart3, ListChecks, MonitorPlay, PanelRightOpen } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { catalogEntry, RUN_CATALOG } from '@/data/api/catalog'
+import { reconcile } from '@/data/api/reconcile'
+import { useSession } from '@/state/session'
+import type { View } from '@/views/routes'
+import { DetailsPanel } from './DetailsPanel'
+
+const NAV: { view: View; label: string; icon: typeof ListChecks }[] = [
+  { view: 'staff', label: 'Staff', icon: ListChecks },
+  { view: 'manager', label: 'Manager', icon: BarChart3 },
+  { view: 'replay', label: 'Replay', icon: MonitorPlay },
+]
+
+export function Logo() {
+  return (
+    <a href="#/replay" className="flex shrink-0 items-center rounded-lg px-0.5" aria-label="RYM home" translate="no">
+      <span className="text-[26px] leading-none font-black tracking-[-0.06em] text-foreground">RYM</span>
+    </a>
+  )
+}
+
+export function ViewNav({ view, className }: { view: View; className?: string }) {
+  return (
+    <nav aria-label="Views" className={cn('rounded-xl bg-secondary p-1', className)}>
+      <ul className="grid grid-cols-3 gap-1">
+        {NAV.map(({ view: v, label, icon: Icon }) => (
+          <li key={v}>
+            <a
+              href={`#/${v}`}
+              aria-current={view === v ? 'page' : undefined}
+              className={cn(
+                'flex h-10 items-center justify-center gap-2 rounded-[9px] px-4 text-[15px] font-semibold text-muted-foreground transition-colors duration-150 hover:bg-card/70 hover:text-foreground',
+                view === v && 'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground',
+              )}
+            >
+              <Icon aria-hidden="true" className="size-[18px]" />
+              {label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
+const FEATURED = ['demo1', 'syn_cafe_sample', 's4c_main_D_botsort_R']
+
+/** Scenario value: 'sample', 'contract' or 'api:<run_id>'. */
+function currentScenario(sourceKind: string, runId: string | null): string {
+  return sourceKind === 'api' ? `api:${runId ?? ''}` : sourceKind
+}
+
+function scenarioLabel(sourceKind: string, runId: string | null): string {
+  if (sourceKind === 'sample') return 'Table sample · Illustrated'
+  if (sourceKind === 'contract') return 'Table sample · Producer file'
+  return catalogEntry(runId)?.label ?? (runId ? `Recorded · ${runId}` : 'Recorded · choose a run')
+}
+
+/** One clear source label that is also the quick switch. */
+export function ScenarioPicker({ className }: { className?: string }) {
+  const { sourceKind, setSourceKind, api } = useSession()
+  const value = currentScenario(sourceKind, api.runId)
+  const loaded = new Set(api.runs.map((r) => r.run_id))
+  const listed = api.runsStatus === 'ready'
+  // Featured runs: the table sample and the café runs. A synthetic run appears only when the
+  // API has it; a real run the API lacks stays visible but disabled ("not loaded").
+  const apiOptions = RUN_CATALOG.filter(
+    (e) => FEATURED.includes(e.runId) && (!e.synthetic || loaded.has(e.runId)),
+  )
+  const extra = sourceKind === 'api' && api.runId && !apiOptions.some((e) => e.runId === api.runId) ? api.runId : null
+  return (
+    <Select
+      value={value}
+      onValueChange={(v) => {
+        if (v.startsWith('api:')) {
+          api.selectRun(v.slice(4))
+          setSourceKind('api')
+        } else setSourceKind(v as 'sample' | 'contract')
+      }}
+    >
+      <SelectTrigger aria-label="Data source" className={cn('h-10 min-w-48 bg-card font-semibold', className)} data-testid="scenario">
+        <SelectValue>{scenarioLabel(sourceKind, api.runId)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectGroup>
+          <SelectLabel>Recorded (local API)</SelectLabel>
+          {apiOptions.map((e) => (
+            <SelectItem key={e.runId} value={`api:${e.runId}`} disabled={listed && !loaded.has(e.runId) && api.runId !== e.runId}>
+              {e.label}
+              {listed && !loaded.has(e.runId) ? ' (not loaded)' : ''}
+            </SelectItem>
+          ))}
+          {extra && <SelectItem value={`api:${extra}`}>{scenarioLabel('api', extra)}</SelectItem>}
+        </SelectGroup>
+        <SelectGroup>
+          <SelectLabel>Offline</SelectLabel>
+          <SelectItem value="sample">Table sample · Illustrated</SelectItem>
+          <SelectItem value="contract">Table sample · Producer file</SelectItem>
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  )
+}
+
+/** Health dot for the Details button: error, mismatch, syncing or OK. */
+function useHealth(): { tone: string; text: string } {
+  const { sourceKind, run, loadError, analytics, projection, shared } = useSession()
+  if (loadError) return { tone: 'bg-destructive', text: 'Error' }
+  if (sourceKind !== 'api') return { tone: 'bg-sample', text: 'Offline data' }
+  if (!run) return { tone: 'bg-unknown-edge', text: 'Loading' }
+  if (analytics.status === 'error' || shared.boardError) return { tone: 'bg-destructive', text: 'API problem' }
+  const r = reconcile(projection, analytics.snapshot)
+  if (r.status === 'mismatch') return { tone: 'bg-check-edge', text: 'Replay and API differ' }
+  return { tone: 'bg-brand', text: 'API in sync' }
+}
+
+export function DetailsButton() {
+  const health = useHealth()
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button variant="outline" size="lg" className="bg-card" data-testid="details-button">
+          <span aria-hidden="true" className={cn('size-2.5 rounded-full', health.tone)} />
+          <PanelRightOpen data-icon="inline-start" />
+          <span className="hidden sm:inline">Details</span>
+          <span className="sr-only">: {health.text}</span>
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>Details</SheetTitle>
+          <SheetDescription>Data source, checks against the API, shared session and diagnostics.</SheetDescription>
+        </SheetHeader>
+        <DetailsPanel />
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+export function AppHeader({ view }: { view: View }) {
+  return (
+    <header className="border-b bg-card">
+      <div className="mx-auto flex h-16 max-w-[1720px] items-center gap-3 px-4 sm:px-6 lg:px-8">
+        <Logo />
+        <ViewNav view={view} className="mx-auto hidden w-[420px] md:block" />
+        <div className="ml-auto flex items-center gap-2 md:ml-0">
+          <ScenarioPicker className="max-w-[56vw]" />
+          <DetailsButton />
+        </div>
+      </div>
+      <div className="border-t px-4 py-2 md:hidden">
+        <ViewNav view={view} />
+      </div>
+    </header>
+  )
+}

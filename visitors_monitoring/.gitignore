@@ -67,6 +67,10 @@ wandb/
 pgdata/
 
 # --- Frontend (Stage 6) ------------------------------------------------------
+# The repository root .gitignore ignores every `data/` directory, which would
+# also drop the frontend's source package frontend/src/data/ (API client, staff
+# sync, sample and contract data). Re-include it; this is source, not data.
+!/frontend/src/data/
 node_modules/
 frontend/dist/
 *.tsbuildinfo

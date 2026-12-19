@@ -33,6 +33,7 @@ from delever_visitors.core.async_runner import run_async
 from delever_visitors.core.errors import DatabaseConfigurationError
 from delever_visitors.core.settings import ENV_PREFIX
 from delever_visitors.infrastructure.database.engine import build_async_url
+from delever_visitors.infrastructure.database.models import Base
 
 TEST_DATABASE_URL_ENV: Final = f"{ENV_PREFIX}TEST_DATABASE_URL"
 
@@ -94,7 +95,9 @@ async def _truncate(url: str) -> None:
     engine = create_async_engine(build_async_url(url), poolclass=pool.NullPool)
     try:
         async with engine.begin() as connection:
-            await connection.execute(text("TRUNCATE operational_events, analysis_runs"))
+            # Every table of the current schema (Stage 5B.2 tables reference the runs).
+            names = ", ".join(sorted(Base.metadata.tables))
+            await connection.execute(text(f"TRUNCATE {names}"))
     finally:
         await engine.dispose()
 

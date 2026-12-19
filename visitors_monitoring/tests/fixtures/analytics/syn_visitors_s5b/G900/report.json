@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "run_id": "syn_visitors_s5b",
+  "camera_id": "G900",
+  "status": "completed",
+  "note": "SYNTHETIC test fixture (Stage 5B.1); not produced by the CV pipeline"
+}

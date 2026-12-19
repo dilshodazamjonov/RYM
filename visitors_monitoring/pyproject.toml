@@ -39,10 +39,15 @@ backend = [
 # verified and configured explicitly before Stage 3 (see README).
 # `lap` is required by Ultralytics' ByteTrack integration; declaring it here
 # prevents Ultralytics from attempting a runtime auto-install.
+# Ultralytics is bounded to the tested 8.4 line: the tracking adapter
+# (vision/tracking/bytetrack.py) reads BYTETracker internals (tracked/lost
+# track lists, frame_id, per-track idx/score/state), and older releases
+# reported `idx` within a confidence subset. Before widening the range, rerun
+# `pytest -m vision` (see docs/tracking.md, "Ultralytics compatibility").
 vision = [
     "torch",
     "torchvision",
-    "ultralytics>=8.3",
+    "ultralytics>=8.4.248,<8.5",
     "opencv-python>=4.10",
     "numpy>=1.26",
     "lap>=0.5.12",
