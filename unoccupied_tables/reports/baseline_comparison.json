@@ -304,6 +304,67 @@
           0
         ]
       ]
+    },
+    "crop_cls_table_crop_yolo11s_cls_v4": {
+      "images_evaluated": 111,
+      "tables_evaluated": 347,
+      "unknown_predictions": 0,
+      "unknown_rate": 0.0,
+      "macro_f1_including_missed": 0.6477,
+      "macro_f1_known_only": 0.6477,
+      "mean_infer_ms": 41.88,
+      "per_class": {
+        "occupied": {
+          "precision": 0.892,
+          "recall": 0.9135,
+          "f1": 0.9026,
+          "support": 208
+        },
+        "clear": {
+          "precision": 0.9684,
+          "recall": 0.8214,
+          "f1": 0.8889,
+          "support": 112
+        },
+        "dirty": {
+          "precision": 0.1282,
+          "recall": 0.1852,
+          "f1": 0.1515,
+          "support": 27
+        }
+      },
+      "confusion_matrix_labels": [
+        "occupied",
+        "clear",
+        "dirty",
+        "unknown"
+      ],
+      "confusion_matrix": [
+        [
+          190,
+          3,
+          15,
+          0
+        ],
+        [
+          1,
+          92,
+          19,
+          0
+        ],
+        [
+          22,
+          0,
+          5,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
     }
   },
   "reserved_clips": {
@@ -682,6 +743,82 @@
           "T03": "occupied"
         },
         "events_path": "data/baselines/clip_runs/baseline_decoupled_head1_occ_vs_unocc_clip07_couple_leaving_glasses_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      }
+    ],
+    "crop_cls_table_crop_yolo11s_cls_v4": [
+      {
+        "run_id": "baseline_crop_cls_table_crop_yolo11s_cls_v4_clip02_waiters_cleaning",
+        "camera_id": "cam_clip02",
+        "clip_id": "clip02_waiters_cleaning",
+        "detector_name": "crop_cls_table_crop_yolo11s_cls_v4",
+        "frames_processed": 45,
+        "video_duration_ms": 21120,
+        "wall_time_s": 5.799,
+        "effective_fps": 7.76,
+        "mean_infer_ms": 56.05,
+        "event_count": 3,
+        "unknown_ms_by_table": {
+          "T01": 2880,
+          "T02": 2400
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_crop_cls_table_crop_yolo11s_cls_v4_clip02_waiters_cleaning_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_crop_cls_table_crop_yolo11s_cls_v4_clip04_cafe_waitress_passing",
+        "camera_id": "cam_clip04",
+        "clip_id": "clip04_cafe_waitress_passing",
+        "detector_name": "crop_cls_table_crop_yolo11s_cls_v4",
+        "frames_processed": 32,
+        "video_duration_ms": 15500,
+        "wall_time_s": 9.704,
+        "effective_fps": 3.3,
+        "mean_infer_ms": 97.8,
+        "event_count": 2,
+        "unknown_ms_by_table": {
+          "T01": 2000,
+          "T02": 2000
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_crop_cls_table_crop_yolo11s_cls_v4_clip04_cafe_waitress_passing_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_crop_cls_table_crop_yolo11s_cls_v4_clip07_couple_leaving_glasses",
+        "camera_id": "cam_clip07",
+        "clip_id": "clip07_couple_leaving_glasses",
+        "detector_name": "crop_cls_table_crop_yolo11s_cls_v4",
+        "frames_processed": 117,
+        "video_duration_ms": 55680,
+        "wall_time_s": 14.458,
+        "effective_fps": 8.09,
+        "mean_infer_ms": 69.32,
+        "event_count": 3,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400,
+          "T03": 2400
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied",
+          "T03": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_crop_cls_table_crop_yolo11s_cls_v4_clip07_couple_leaving_glasses_events.jsonl",
         "incidents_opened": 0,
         "incidents_resolved": 0,
         "reviews_needed": 0
