@@ -8,6 +8,7 @@ import cv2
 
 from delever_vision.analytics import (
     AnalyticsConfig,
+    compute_multi_run_analytics,
     compute_table_analytics,
     render_seating_heatmap_png,
 )
@@ -223,4 +224,61 @@ def test_lingering_waiters_and_passersby_do_not_corrupt_location_flagging() -> N
     assert by_id["T03"].choice_opportunities == 10
     assert by_id["T03"].location_observation_status == "flag_for_location_inspection"
     assert "T03" in report.flagged_for_location_inspection
+
+
+def test_multi_case_location_comparison_requires_repeated_underuse() -> None:
+    """Compare multiple shifts/cases: underused in 1 case -> observing;
+    underused across 2 comparable cases -> confirmed flag_for_location_inspection."""
+    cfg = _make_room_config()
+
+    def _make_shift(run_id: str, t03_underused: bool) -> list[TableEvent]:
+        evs = [
+            _ev("T01", 0, TableState.CLEAR, reason="initial_observation"),
+            _ev("T02", 0, TableState.CLEAR, reason="initial_observation"),
+            _ev("T03", 0, TableState.CLEAR, reason="initial_observation"),
+            _ev("T04", 0, TableState.CLEAR, reason="initial_observation"),
+        ]
+        for i in range(6):
+            t_sit = (i + 1) * 200_000
+            t_leave = t_sit + 90_000
+            if t03_underused:
+                chosen = "T01" if i % 2 == 0 else "T02"
+            else:
+                chosen = ["T01", "T02", "T03"][i % 3]
+            evs.append(_ev(chosen, t_sit, TableState.OCCUPIED, reason="guests_seated"))
+            evs.append(_ev(chosen, t_leave, TableState.CLEAR, reason="departure_clear"))
+        return [e.model_copy(update={"run_id": run_id}) for e in evs]
+
+    acfg = AnalyticsConfig(
+        min_seating_visit_ms=60_000,
+        min_choice_opportunities=10,
+        min_comparable_cases=2,
+    )
+
+    # Case A: T03 underused in shift1 ONLY (normal in shift2) -> stays observing, NOT confirmed flag
+    rep_mixed = compute_multi_run_analytics(
+        cfg,
+        [("shift1", _make_shift("shift1", True), 1_500_000), ("shift2", _make_shift("shift2", False), 1_500_000)],
+        analytics_config=acfg,
+    )
+    by_mixed = {t.table_id: t for t in rep_mixed.tables}
+    assert rep_mixed.cases_compared == 2
+    assert by_mixed["T03"].cases_underused == 1
+    assert by_mixed["T03"].location_observation_status == "observing_clean_idle"
+    assert "T03" not in rep_mixed.flagged_for_location_inspection
+
+    # Case B: T03 underused across BOTH shift1 AND shift2 (12 opps, 0 chosen, 2/2 cases) -> FLAGGED!
+    rep_confirmed = compute_multi_run_analytics(
+        cfg,
+        [("shift1", _make_shift("shift1", True), 1_500_000), ("shift2", _make_shift("shift2", True), 1_500_000)],
+        analytics_config=acfg,
+    )
+    by_conf = {t.table_id: t for t in rep_confirmed.tables}
+    assert by_conf["T03"].cases_observed == 2
+    assert by_conf["T03"].cases_underused == 2
+    assert by_conf["T03"].choice_opportunities == 12
+    assert by_conf["T03"].choice_selected == 0
+    assert by_conf["T03"].location_observation_status == "flag_for_location_inspection"
+    assert "T03" in rep_confirmed.flagged_for_location_inspection
+
 

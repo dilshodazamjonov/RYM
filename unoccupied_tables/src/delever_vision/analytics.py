@@ -48,6 +48,11 @@ class AnalyticsConfig(BaseModel):
         ge=2,
         description="Minimum same-capacity choice opportunities before raising a confirmed location flag",
     )
+    min_comparable_cases: int = Field(
+        default=2,
+        ge=1,
+        description="Minimum separate runs/shifts where a clean table is underused before multi-case confirmation",
+    )
     underused_selection_ratio: float = Field(
         default=0.50,
         gt=0.0,
@@ -123,6 +128,8 @@ class TableAnalyticsSummary(BaseModel):
     choice_selected: int
     selection_rate: float | None = None
     expected_random_rate: float | None = None
+    cases_observed: int = 1
+    cases_underused: int = 0
     location_observation_status: LocationStatus
     location_observation_note: str
 
@@ -144,6 +151,8 @@ class ShiftAnalyticsReport(BaseModel):
     run_id: str
     camera_id: str
     clip_id: str
+    cases_compared: int = 1
+    case_run_ids: list[str] = Field(default_factory=list)
     window_start_ms: int
     window_end_ms: int
     monitored_duration_ms: int
@@ -460,6 +469,8 @@ def compute_table_analytics(
         run_id=resolved_run_id,
         camera_id=camera_config.camera_id,
         clip_id=camera_config.clip_id,
+        cases_compared=1,
+        case_run_ids=[resolved_run_id],
         window_start_ms=window_start_ms,
         window_end_ms=window_end_ms,
         monitored_duration_ms=monitored_ms,
@@ -468,6 +479,262 @@ def compute_table_analytics(
         flagged_for_location_inspection=flagged_ids,
         observing_for_location_issues=observing_ids,
         notes=notes,
+    )
+
+
+def compute_multi_run_analytics(
+    camera_config: CameraConfig,
+    runs: Sequence[tuple[str, Sequence[TableEvent], int | None]],
+    *,
+    analytics_config: AnalyticsConfig | None = None,
+) -> ShiftAnalyticsReport:
+    """Aggregate and compare table utilization & location flags across multiple cases/shifts."""
+    if not runs:
+        raise ValueError("compute_multi_run_analytics requires at least one run")
+    acfg = analytics_config or AnalyticsConfig()
+
+    case_reports: list[ShiftAnalyticsReport] = []
+    for run_id, events, end_ms in runs:
+        case_reports.append(
+            compute_table_analytics(
+                camera_config,
+                events,
+                window_start_ms=0,
+                window_end_ms=end_ms,
+                analytics_config=acfg,
+                run_id=run_id,
+            )
+        )
+
+    if len(case_reports) == 1:
+        return case_reports[0]
+
+    # Aggregate per table across all compared cases
+    agg_by_tid: dict[str, dict[str, float | int | list[int] | str]] = {}
+    for tcfg in camera_config.tables:
+        agg_by_tid[tcfg.table_id] = {
+            "occupied_ms": 0,
+            "available_idle_ms": 0,
+            "uncleared_ms": 0,
+            "unknown_ms": 0,
+            "turnover_count": 0,
+            "brief_interruptions_ignored": 0,
+            "visit_weighted_sum": 0,
+            "incidents_opened": 0,
+            "incidents_resolved": 0,
+            "incidents_unresolved": 0,
+            "review_needed_count": 0,
+            "delays": [],
+            "choice_opportunities": 0,
+            "choice_selected": 0,
+            "expected_sel_sum": 0.0,
+            "cases_observed": 0,
+            "cases_underused": 0,
+            "last_state": "unknown",
+        }
+
+    total_monitored_ms = 0
+    for rep in case_reports:
+        total_monitored_ms += rep.monitored_duration_ms
+        for ts in rep.tables:
+            a = agg_by_tid[ts.table_id]
+            a["occupied_ms"] = int(a["occupied_ms"]) + ts.occupied_ms
+            a["available_idle_ms"] = int(a["available_idle_ms"]) + ts.available_idle_ms
+            a["uncleared_ms"] = int(a["uncleared_ms"]) + ts.uncleared_ms
+            a["unknown_ms"] = int(a["unknown_ms"]) + ts.unknown_ms
+            a["turnover_count"] = int(a["turnover_count"]) + ts.turnover_count
+            a["brief_interruptions_ignored"] = (
+                int(a["brief_interruptions_ignored"]) + ts.brief_interruptions_ignored
+            )
+            if ts.avg_complete_visit_ms is not None and ts.turnover_count > 0:
+                a["visit_weighted_sum"] = int(a["visit_weighted_sum"]) + (
+                    ts.avg_complete_visit_ms * ts.turnover_count
+                )
+            a["incidents_opened"] = int(a["incidents_opened"]) + ts.incidents_opened
+            a["incidents_resolved"] = int(a["incidents_resolved"]) + ts.incidents_resolved
+            a["incidents_unresolved"] = int(a["incidents_unresolved"]) + ts.incidents_unresolved
+            a["review_needed_count"] = int(a["review_needed_count"]) + ts.review_needed_count
+            if ts.median_cleaning_delay_ms is not None:
+                a["delays"].append(ts.median_cleaning_delay_ms)  # type: ignore[union-attr]
+            a["choice_opportunities"] = int(a["choice_opportunities"]) + ts.choice_opportunities
+            a["choice_selected"] = int(a["choice_selected"]) + ts.choice_selected
+            if ts.expected_random_rate is not None and ts.choice_opportunities > 0:
+                a["expected_sel_sum"] = float(a["expected_sel_sum"]) + (
+                    ts.expected_random_rate * ts.choice_opportunities
+                )
+            if ts.observed_open_ms > 0:
+                a["cases_observed"] = int(a["cases_observed"]) + 1
+            if ts.location_observation_status in {
+                "observing_clean_idle",
+                "flag_for_location_inspection",
+            }:
+                a["cases_underused"] = int(a["cases_underused"]) + 1
+            a["last_state"] = ts.current_state
+
+    # Peer utilizations across aggregated cases
+    peer_utils_by_seats: dict[int, list[tuple[str, float]]] = {}
+    for tcfg in camera_config.tables:
+        a = agg_by_tid[tcfg.table_id]
+        obs_ms = int(a["occupied_ms"]) + int(a["available_idle_ms"]) + int(a["uncleared_ms"])
+        if not tcfg.excluded and obs_ms > 0:
+            peer_utils_by_seats.setdefault(tcfg.seat_count, []).append(
+                (tcfg.table_id, int(a["occupied_ms"]) / obs_ms)
+            )
+
+    tables_out: list[TableAnalyticsSummary] = []
+    heatmap_out: list[HeatmapTableCell] = []
+    flagged_ids: list[str] = []
+    observing_ids: list[str] = []
+
+    for tcfg in camera_config.tables:
+        a = agg_by_tid[tcfg.table_id]
+        occ_ms = int(a["occupied_ms"])
+        clr_ms = int(a["available_idle_ms"])
+        drt_ms = int(a["uncleared_ms"])
+        unk_ms = int(a["unknown_ms"])
+        obs_ms = occ_ms + clr_ms + drt_ms
+        tot_ms = obs_ms + unk_ms
+
+        occ_util = (occ_ms / obs_ms) if obs_ms > 0 else 0.0
+        clear_share = (clr_ms / obs_ms) if obs_ms > 0 else 0.0
+        dirty_share = (drt_ms / obs_ms) if obs_ms > 0 else 0.0
+        unk_share = (unk_ms / tot_ms) if tot_ms > 0 else 0.0
+
+        opps = int(a["choice_opportunities"])
+        sels = int(a["choice_selected"])
+        sel_rate = (sels / opps) if opps > 0 else None
+        exp_rate = (float(a["expected_sel_sum"]) / opps) if opps > 0 else None
+        cases_obs = int(a["cases_observed"])
+        cases_und = int(a["cases_underused"])
+
+        other_peers = [
+            u for pid, u in peer_utils_by_seats.get(tcfg.seat_count, []) if pid != tcfg.table_id
+        ]
+        peer_mean = (sum(other_peers) / len(other_peers)) if other_peers else None
+
+        # Multi-case location decision: requires repeated underuse across >= min_comparable_cases
+        loc_status: LocationStatus = "normal"
+        loc_note = f"Consistent across {cases_obs} compared case(s)."
+        if tcfg.excluded or obs_ms == 0:
+            loc_status = "insufficient_data"
+            loc_note = "Table excluded or unobservable across compared cases."
+        elif dirty_share >= 0.30 and clear_share < acfg.min_clear_idle_share_for_flag:
+            loc_status = "normal"
+            loc_note = (
+                f"Low utilization overlaps with {dirty_share * 100:.0f}% uncleared time across "
+                f"{cases_obs} cases; fix clearing delays before judging location."
+            )
+        else:
+            choice_underused = (
+                sel_rate is not None
+                and exp_rate is not None
+                and opps >= acfg.min_choice_opportunities
+                and sel_rate <= exp_rate * acfg.underused_selection_ratio
+            )
+            idle_underused = (
+                peer_mean is not None
+                and peer_mean >= acfg.min_peer_utilization_for_flag
+                and clear_share >= acfg.min_clear_idle_share_for_flag
+                and occ_util <= peer_mean * acfg.idle_disparity_ratio
+            )
+            if (choice_underused or idle_underused) and cases_und >= acfg.min_comparable_cases:
+                loc_status = "flag_for_location_inspection"
+                loc_note = (
+                    f"Confirmed across {cases_und}/{cases_obs} cases: occupied {occ_util * 100:.0f}% "
+                    f"(clean {clear_share * 100:.0f}%), chosen {sels}/{opps}. Inspect location (cause open)."
+                )
+            elif cases_und > 0 or (clear_share >= acfg.min_clear_idle_share_for_flag and occ_util < 0.15):
+                loc_status = "observing_clean_idle"
+                loc_note = (
+                    f"Observing across cases ({cases_und}/{acfg.min_comparable_cases} underused cases, "
+                    f"{opps}/{acfg.min_choice_opportunities} opportunities)."
+                )
+
+        if loc_status == "flag_for_location_inspection":
+            flagged_ids.append(tcfg.table_id)
+        elif loc_status == "observing_clean_idle":
+            observing_ids.append(tcfg.table_id)
+
+        turnovers = int(a["turnover_count"])
+        avg_visit_ms = int(round(int(a["visit_weighted_sum"]) / turnovers)) if turnovers > 0 else None
+        delays: list[int] = a["delays"]  # type: ignore[assignment]
+        med_delay = int(round(median(delays))) if delays else None
+
+        summary = TableAnalyticsSummary(
+            table_id=tcfg.table_id,
+            zone=tcfg.zone,
+            seat_count=tcfg.seat_count,
+            excluded=tcfg.excluded,
+            current_state=str(a["last_state"]),
+            occupied_ms=occ_ms,
+            available_idle_ms=clr_ms,
+            uncleared_ms=drt_ms,
+            unknown_ms=unk_ms,
+            observed_open_ms=obs_ms,
+            occupied_minutes=round(occ_ms / 60000.0, 2),
+            available_idle_minutes=round(clr_ms / 60000.0, 2),
+            uncleared_minutes=round(drt_ms / 60000.0, 2),
+            unknown_minutes=round(unk_ms / 60000.0, 2),
+            observed_open_minutes=round(obs_ms / 60000.0, 2),
+            occupancy_utilization=round(occ_util, 4),
+            available_idle_share=round(clear_share, 4),
+            uncleared_share=round(dirty_share, 4),
+            unknown_share=round(unk_share, 4),
+            turnover_count=turnovers,
+            brief_interruptions_ignored=int(a["brief_interruptions_ignored"]),
+            avg_complete_visit_ms=avg_visit_ms,
+            avg_complete_visit_minutes=(
+                round(avg_visit_ms / 60000.0, 2) if avg_visit_ms is not None else None
+            ),
+            incidents_opened=int(a["incidents_opened"]),
+            incidents_resolved=int(a["incidents_resolved"]),
+            incidents_unresolved=int(a["incidents_unresolved"]),
+            review_needed_count=int(a["review_needed_count"]),
+            median_cleaning_delay_ms=med_delay,
+            choice_opportunities=opps,
+            choice_selected=sels,
+            selection_rate=round(sel_rate, 4) if sel_rate is not None else None,
+            expected_random_rate=round(exp_rate, 4) if exp_rate is not None else None,
+            cases_observed=cases_obs,
+            cases_underused=cases_und,
+            location_observation_status=loc_status,
+            location_observation_note=loc_note,
+        )
+        tables_out.append(summary)
+        heatmap_out.append(
+            HeatmapTableCell(
+                table_id=tcfg.table_id,
+                zone=tcfg.zone,
+                seat_count=tcfg.seat_count,
+                table_outline=tcfg.table_outline,
+                occupancy_utilization=summary.occupancy_utilization,
+                available_idle_share=summary.available_idle_share,
+                uncleared_share=summary.uncleared_share,
+                unknown_share=summary.unknown_share,
+                current_state=summary.current_state,
+                location_observation_status=loc_status,
+            )
+        )
+
+    case_ids = [r.run_id for r in case_reports]
+    return ShiftAnalyticsReport(
+        run_id=f"multi_{len(case_reports)}_cases",
+        camera_id=camera_config.camera_id,
+        clip_id=camera_config.clip_id,
+        cases_compared=len(case_reports),
+        case_run_ids=case_ids,
+        window_start_ms=0,
+        window_end_ms=total_monitored_ms,
+        monitored_duration_ms=total_monitored_ms,
+        tables=tables_out,
+        seating_heatmap=heatmap_out,
+        flagged_for_location_inspection=flagged_ids,
+        observing_for_location_issues=observing_ids,
+        notes=[
+            f"Aggregated across {len(case_reports)} comparable cases: {case_ids}.",
+            f"Location inspection requires repeated underuse across >= {acfg.min_comparable_cases} cases.",
+            "Uncleared (dirty) time is kept separate so clearing delays never masquerade as location issues.",
+        ],
     )
 
 
@@ -538,7 +805,16 @@ def _evaluate_location_status(
             f"Observing for location issues: chosen {tr.choice_selected}/{tr.choice_opportunities} times (need {acfg.min_choice_opportunities} opportunities to confirm).",
         )
 
-    if tr.state == TableState.CLEAR and clear_share >= acfg.min_clear_idle_share_for_flag and occ_util < 0.15:
+    if (
+        tr.state == TableState.CLEAR
+        and clear_share >= acfg.min_clear_idle_share_for_flag
+        and occ_util < 0.15
+        and (
+            sel_rate is None
+            or exp_rate is None
+            or sel_rate <= exp_rate * acfg.underused_selection_ratio
+        )
+    ):
         return (
             "observing_clean_idle",
             f"Clean and idle {clear_share * 100:.0f}% of observed time; collecting comparable observations before flagging.",

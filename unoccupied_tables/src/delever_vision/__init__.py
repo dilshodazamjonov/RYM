@@ -3,6 +3,7 @@
 from delever_vision.analytics import (
     AnalyticsConfig,
     ShiftAnalyticsReport,
+    compute_multi_run_analytics,
     compute_table_analytics,
     render_seating_heatmap_png,
     write_analytics_report,

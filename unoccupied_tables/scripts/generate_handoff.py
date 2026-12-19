@@ -80,7 +80,14 @@ def build_sample_camera_config() -> CameraConfig:
 
 
 def generate_sample_events(run_id: str = "demo1") -> list:
+    # Pinned fixture timings matching visitors_monitoring/tests/integration/test_otabek_sample.py
     cfg = StateMachineConfig(
+        occupied_enter_ms=5000,
+        absence_grace_ms=15000,
+        reoccupy_dirty_confirm_ms=10000,
+        dirty_confirm_ms=3000,
+        clear_confirm_ms=5000,
+        cleaning_alert_delay_ms=60000,
         vote_window_size=3,
         items_enter_votes=2,
         items_exit_votes=0,

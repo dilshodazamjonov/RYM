@@ -105,6 +105,12 @@ def main() -> None:
     )
     parser.add_argument("--out-events", type=Path, required=True, help="Output JSONL path")
     parser.add_argument(
+        "--out-video",
+        type=Path,
+        default=None,
+        help="Optional path to save annotated MP4 replay clip with live table overlays",
+    )
+    parser.add_argument(
         "--out-analytics",
         type=Path,
         default=None,
@@ -158,6 +164,7 @@ def main() -> None:
         detector=detector,
         run_id=args.run_id,
         output_events_path=args.out_events,
+        output_video_path=args.out_video,
         snapshots_dir=args.snapshots_dir,
         max_seconds=args.max_seconds,
     )

@@ -42,10 +42,16 @@ def test_clips_manifest_records_source_and_license() -> None:
 
 def test_handoff_sample_events_parse_cleanly() -> None:
     events = read_events_jsonl(Path("handoff/sample_table_events.jsonl"))
-    assert len(events) >= 5
+    assert len(events) == 11
     types = {e.type for e in events}
     assert {"table_state", "cleaning_opened", "cleaning_resolved"}.issubset(types)
+
+    dirty = next(e for e in events if e.type == "table_state" and e.state and e.state.value == "dirty")
     opened = [e for e in events if e.type == "cleaning_opened"]
     resolved = [e for e in events if e.type == "cleaning_resolved"]
-    assert opened[0].incident_id == resolved[0].incident_id
-    assert opened[0].table_id == resolved[0].table_id
+    assert len(opened) == 1 and len(resolved) == 1
+    assert (dirty.table_id, dirty.ts_ms) == ("T04", 31_000)
+    assert (opened[0].ts_ms, opened[0].duration_ms) == (76_000, 60_000)
+    assert (resolved[0].ts_ms, resolved[0].duration_ms) == (119_000, 98_000)
+    assert opened[0].incident_id == resolved[0].incident_id == "inc_T04_76000_d086020f"
+    assert opened[0].table_id == resolved[0].table_id == "T04"
