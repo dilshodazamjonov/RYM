@@ -72,10 +72,13 @@ def _person_overlaps_table(
     if tabletop_cov >= 0.08:
         return True
     for sz in table.seat_zones:
+        sz_y2 = polygon_to_bbox(sz.polygon)[3]
+        if py2 > sz_y2 + 0.10:
+            continue
         if point_in_polygon(anchor_x, anchor_y, sz.polygon):
             return True
         frac_box, frac_seat = box_overlap_with_polygon_ratio(person_box, sz.polygon)
-        if frac_box >= 0.20 or frac_seat >= 0.25:
+        if frac_box >= 0.35 or (frac_box >= 0.22 and frac_seat >= 0.40):
             return True
     table_box = polygon_to_bbox(table.table_outline)
     expanded = (

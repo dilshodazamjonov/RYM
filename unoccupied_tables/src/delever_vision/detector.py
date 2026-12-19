@@ -239,22 +239,29 @@ class CocoYoloTableDetector(BaseTableDetector):
             if tabletop_cov > max_tabletop_occlusion and aspect > 1.35:
                 max_tabletop_occlusion = tabletop_cov
 
-            # Check seat zones for seated guests
+            # Check seat zones for seated guests (with ground-plane perspective depth guard
+            # so tall foreground passersby walking in front of a background table never
+            # trigger that background table as occupied).
             in_seat = False
             if table.seat_zones:
                 for sz in table.seat_zones:
+                    sz_box = polygon_to_bbox(sz.polygon)
+                    sz_y2 = sz_box[3]
+                    # Foreground passerby whose feet (py2) are far closer to camera than the chair
+                    if py2 > sz_y2 + 0.10:
+                        continue
                     if point_in_polygon(anchor_x, anchor_y, sz.polygon):
                         in_seat = True
                         break
                     frac_box, frac_seat = box_overlap_with_polygon_ratio(
                         p.box_norm, sz.polygon
                     )
-                    if frac_box >= 0.25 or frac_seat >= 0.30:
+                    if frac_box >= 0.35 or (frac_box >= 0.22 and frac_seat >= 0.40):
                         in_seat = True
                         break
             else:
                 # Fallback if no seat zones configured: check expanded tabletop area
-                if bbox_iou(p.box_norm, expanded_table_box) >= 0.15:
+                if py2 <= expanded_table_box[3] + 0.15 and bbox_iou(p.box_norm, expanded_table_box) >= 0.15:
                     in_seat = True
 
             if in_seat:

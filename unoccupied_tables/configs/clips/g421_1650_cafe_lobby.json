@@ -173,7 +173,63 @@
         }
       ],
       "excluded": false,
-      "notes": "Far-right round cafe table near window (permanent black condiment stations excluded)"
+      "notes": "Far-right round cafe table near window"
+    },
+    {
+      "table_id": "T06",
+      "zone": "front_right",
+      "seat_count": 2,
+      "table_outline": [
+        [0.703, 0.830],
+        [0.745, 0.770],
+        [0.815, 0.765],
+        [0.878, 0.810],
+        [0.885, 0.885],
+        [0.835, 0.945],
+        [0.755, 0.945],
+        [0.705, 0.895]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T06_FRONT",
+          "polygon": [
+            [0.635, 0.540],
+            [0.815, 0.540],
+            [0.815, 0.990],
+            [0.635, 0.990]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": "Front-right lower round black table"
+    },
+    {
+      "table_id": "T07",
+      "zone": "front_right",
+      "seat_count": 2,
+      "table_outline": [
+        [0.812, 0.735],
+        [0.848, 0.685],
+        [0.915, 0.685],
+        [0.960, 0.730],
+        [0.960, 0.785],
+        [0.915, 0.820],
+        [0.848, 0.815],
+        [0.812, 0.775]
+      ],
+      "seat_zones": [
+        {
+          "seat_id": "T07_SIDE",
+          "polygon": [
+            [0.745, 0.480],
+            [0.925, 0.480],
+            [0.925, 0.870],
+            [0.745, 0.870]
+          ]
+        }
+      ],
+      "excluded": false,
+      "notes": "Front-right upper round black table"
     }
   ],
   "thresholds": {

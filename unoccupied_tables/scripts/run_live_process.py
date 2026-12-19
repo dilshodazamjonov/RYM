@@ -239,6 +239,9 @@ def main() -> None:
             "cases_compared": result.analytics.cases_compared,
             "flagged_for_location_inspection": result.analytics.flagged_for_location_inspection,
             "observing_for_location_issues": result.analytics.observing_for_location_issues,
+            "low_attention_seats": [
+                s.model_dump() for s in result.analytics.low_attention_seats
+            ],
         }
     print(json.dumps(summary, indent=2))
 

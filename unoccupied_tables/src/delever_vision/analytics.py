@@ -94,12 +94,14 @@ class TableAnalyticsSummary(BaseModel):
     # Durations (ms and minutes)
     occupied_ms: int
     available_idle_ms: int
+    idle_while_people_present_ms: int = 0
     uncleared_ms: int
     unknown_ms: int
     observed_open_ms: int
 
     occupied_minutes: float
     available_idle_minutes: float
+    idle_while_people_present_minutes: float = 0.0
     uncleared_minutes: float
     unknown_minutes: float
     observed_open_minutes: float
@@ -147,6 +149,21 @@ class HeatmapTableCell(BaseModel):
     location_observation_status: LocationStatus
 
 
+class LowAttentionTableEntry(BaseModel):
+    """Seat/table that remained clean & unoccupied for a long period while people occupied other tables."""
+
+    table_id: str
+    zone: str
+    seat_count: int
+    idle_while_people_present_ms: int
+    idle_while_people_present_minutes: float
+    available_idle_share: float
+    occupancy_utilization: float
+    room_other_tables_mean_utilization: float | None = None
+    status: Literal["low_attention_confirmed", "low_attention_detected", "observing"]
+    reason: str
+
+
 class ShiftAnalyticsReport(BaseModel):
     run_id: str
     camera_id: str
@@ -161,6 +178,7 @@ class ShiftAnalyticsReport(BaseModel):
     flagged_for_location_inspection: list[str]
     observing_for_location_issues: list[str]
     notes: list[str] = Field(default_factory=list)
+    low_attention_seats: list[LowAttentionTableEntry] = Field(default_factory=list)
 
 
 @dataclass
@@ -170,6 +188,7 @@ class _TableTracker:
     last_ts_ms: int = 0
     occupied_ms: int = 0
     clear_ms: int = 0
+    idle_while_people_present_ms: int = 0
     dirty_ms: int = 0
     unknown_ms: int = 0
 
@@ -198,18 +217,82 @@ class _TableTracker:
         self.review_incidents = set()
         self.cleaning_delays_ms = []
 
-    def advance_to(self, ts_ms: int) -> None:
+    def advance_to(self, ts_ms: int, *, other_table_occupied: bool = False) -> None:
         dt = max(0, ts_ms - self.last_ts_ms)
         if dt > 0:
             if self.state == TableState.OCCUPIED:
                 self.occupied_ms += dt
             elif self.state == TableState.CLEAR:
                 self.clear_ms += dt
+                if other_table_occupied:
+                    self.idle_while_people_present_ms += dt
             elif self.state == TableState.DIRTY:
                 self.dirty_ms += dt
             else:
                 self.unknown_ms += dt
         self.last_ts_ms = max(self.last_ts_ms, ts_ms)
+
+
+def _build_low_attention_seats(
+    table_summaries: Sequence[TableAnalyticsSummary],
+) -> list[LowAttentionTableEntry]:
+    """Summarize seats/tables left clean & unoccupied while people occupied other tables."""
+    entries: list[LowAttentionTableEntry] = []
+    active = [t for t in table_summaries if not t.excluded and t.observed_open_ms > 0]
+    for ts in active:
+        other_utils = [o.occupancy_utilization for o in active if o.table_id != ts.table_id]
+        other_mean = (sum(other_utils) / len(other_utils)) if other_utils else None
+
+        # Skip tables that were mostly dirty (cleaning delay, not lack of guest attention)
+        if ts.uncleared_share >= 0.30 and ts.available_idle_share < 0.45:
+            continue
+
+        idle_busy_ms = ts.idle_while_people_present_ms
+        idle_busy_min = round(idle_busy_ms / 60000.0, 2)
+        idle_busy_share = (idle_busy_ms / ts.observed_open_ms) if ts.observed_open_ms > 0 else 0.0
+
+        status: Literal["low_attention_confirmed", "low_attention_detected", "observing"] | None = None
+        if ts.location_observation_status == "flag_for_location_inspection":
+            status = "low_attention_confirmed"
+        elif (
+            idle_busy_ms >= 90_000
+            and idle_busy_share >= 0.40
+            and other_mean is not None
+            and other_mean >= 0.25
+            and ts.occupancy_utilization <= other_mean * 0.65
+        ):
+            status = "low_attention_detected"
+        elif ts.location_observation_status == "observing_clean_idle":
+            status = "observing"
+
+        if status is None:
+            continue
+
+        other_pct = f"{other_mean * 100:.0f}%" if other_mean is not None else "n/a"
+        reason = (
+            f"Table {ts.table_id} ({ts.zone}, {ts.seat_count} seats) stayed clean and unoccupied for "
+            f"{idle_busy_min:.2f} min ({ts.available_idle_share * 100:.0f}% clean idle, "
+            f"{ts.occupancy_utilization * 100:.0f}% occupied) while other tables had guests "
+            f"(other tables avg {other_pct} occupied)."
+        )
+        entries.append(
+            LowAttentionTableEntry(
+                table_id=ts.table_id,
+                zone=ts.zone,
+                seat_count=ts.seat_count,
+                idle_while_people_present_ms=idle_busy_ms,
+                idle_while_people_present_minutes=idle_busy_min,
+                available_idle_share=ts.available_idle_share,
+                occupancy_utilization=ts.occupancy_utilization,
+                room_other_tables_mean_utilization=(
+                    round(other_mean, 4) if other_mean is not None else None
+                ),
+                status=status,
+                reason=reason,
+            )
+        )
+    entries.sort(key=lambda e: (-e.idle_while_people_present_ms, e.table_id))
+    return entries
 
 
 def compute_table_analytics(
@@ -254,8 +337,12 @@ def compute_table_analytics(
             continue
 
         # Advance all tables to ev.ts_ms so room-wide seating choice snapshots are synchronized
-        for tr in trackers.values():
-            tr.advance_to(ev.ts_ms)
+        occupied_tids = {
+            tid for tid, t_tr in trackers.items() if t_tr.state == TableState.OCCUPIED
+        }
+        for tid, tr in trackers.items():
+            other_occ = bool(occupied_tids - {tid})
+            tr.advance_to(ev.ts_ms, other_table_occupied=other_occ)
 
         tr = trackers[ev.table_id]
 
@@ -321,8 +408,11 @@ def compute_table_analytics(
             tr.review_incidents.add(ev.incident_id)
 
     # Flush remaining duration up to window_end_ms and commit still-active real visits' choices
-    for tr in trackers.values():
-        tr.advance_to(window_end_ms)
+    occupied_tids_end = {
+        tid for tid, t_tr in trackers.items() if t_tr.state == TableState.OCCUPIED
+    }
+    for tid, tr in trackers.items():
+        tr.advance_to(window_end_ms, other_table_occupied=bool(occupied_tids_end - {tid}))
         if (
             tr.state == TableState.OCCUPIED
             and tr.active_visit_start_ms is not None
@@ -412,11 +502,13 @@ def compute_table_analytics(
             current_state=tr.state.value,
             occupied_ms=tr.occupied_ms,
             available_idle_ms=tr.clear_ms,
+            idle_while_people_present_ms=tr.idle_while_people_present_ms,
             uncleared_ms=tr.dirty_ms,
             unknown_ms=tr.unknown_ms,
             observed_open_ms=obs_ms,
             occupied_minutes=round(tr.occupied_ms / 60000.0, 2),
             available_idle_minutes=round(tr.clear_ms / 60000.0, 2),
+            idle_while_people_present_minutes=round(tr.idle_while_people_present_ms / 60000.0, 2),
             uncleared_minutes=round(tr.dirty_ms / 60000.0, 2),
             unknown_minutes=round(tr.unknown_ms / 60000.0, 2),
             observed_open_minutes=round(obs_ms / 60000.0, 2),
@@ -479,6 +571,7 @@ def compute_table_analytics(
         flagged_for_location_inspection=flagged_ids,
         observing_for_location_issues=observing_ids,
         notes=notes,
+        low_attention_seats=_build_low_attention_seats(table_summaries),
     )
 
 
@@ -515,6 +608,7 @@ def compute_multi_run_analytics(
         agg_by_tid[tcfg.table_id] = {
             "occupied_ms": 0,
             "available_idle_ms": 0,
+            "idle_while_people_present_ms": 0,
             "uncleared_ms": 0,
             "unknown_ms": 0,
             "turnover_count": 0,
@@ -540,6 +634,9 @@ def compute_multi_run_analytics(
             a = agg_by_tid[ts.table_id]
             a["occupied_ms"] = int(a["occupied_ms"]) + ts.occupied_ms
             a["available_idle_ms"] = int(a["available_idle_ms"]) + ts.available_idle_ms
+            a["idle_while_people_present_ms"] = (
+                int(a["idle_while_people_present_ms"]) + ts.idle_while_people_present_ms
+            )
             a["uncleared_ms"] = int(a["uncleared_ms"]) + ts.uncleared_ms
             a["unknown_ms"] = int(a["unknown_ms"]) + ts.unknown_ms
             a["turnover_count"] = int(a["turnover_count"]) + ts.turnover_count
@@ -668,11 +765,15 @@ def compute_multi_run_analytics(
             current_state=str(a["last_state"]),
             occupied_ms=occ_ms,
             available_idle_ms=clr_ms,
+            idle_while_people_present_ms=int(a["idle_while_people_present_ms"]),
             uncleared_ms=drt_ms,
             unknown_ms=unk_ms,
             observed_open_ms=obs_ms,
             occupied_minutes=round(occ_ms / 60000.0, 2),
             available_idle_minutes=round(clr_ms / 60000.0, 2),
+            idle_while_people_present_minutes=round(
+                int(a["idle_while_people_present_ms"]) / 60000.0, 2
+            ),
             uncleared_minutes=round(drt_ms / 60000.0, 2),
             unknown_minutes=round(unk_ms / 60000.0, 2),
             observed_open_minutes=round(obs_ms / 60000.0, 2),
@@ -735,6 +836,7 @@ def compute_multi_run_analytics(
             f"Location inspection requires repeated underuse across >= {acfg.min_comparable_cases} cases.",
             "Uncleared (dirty) time is kept separate so clearing delays never masquerade as location issues.",
         ],
+        low_attention_seats=_build_low_attention_seats(tables_out),
     )
 
 
