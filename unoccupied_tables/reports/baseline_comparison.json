@@ -7,7 +7,7 @@
       "unknown_rate": 0.0,
       "macro_f1_including_missed": 0.2355,
       "macro_f1_known_only": 0.2355,
-      "mean_infer_ms": 49.1,
+      "mean_infer_ms": 47.33,
       "per_class": {
         "occupied": {
           "precision": 0.8462,
@@ -68,7 +68,7 @@
       "unknown_rate": 0.0634,
       "macro_f1_including_missed": 0.5722,
       "macro_f1_known_only": 0.579,
-      "mean_infer_ms": 51.59,
+      "mean_infer_ms": 55.68,
       "per_class": {
         "occupied": {
           "precision": 0.9124,
@@ -121,6 +121,189 @@
           0
         ]
       ]
+    },
+    "clean_table_table_det_yolo11s_960": {
+      "images_evaluated": 111,
+      "tables_evaluated": 347,
+      "unknown_predictions": 30,
+      "unknown_rate": 0.0865,
+      "macro_f1_including_missed": 0.6311,
+      "macro_f1_known_only": 0.6427,
+      "mean_infer_ms": 127.65,
+      "per_class": {
+        "occupied": {
+          "precision": 0.9268,
+          "recall": 0.9135,
+          "f1": 0.9201,
+          "support": 208
+        },
+        "clear": {
+          "precision": 0.9732,
+          "recall": 0.9732,
+          "f1": 0.9732,
+          "support": 112
+        },
+        "dirty": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 27
+        }
+      },
+      "confusion_matrix_labels": [
+        "occupied",
+        "clear",
+        "dirty",
+        "unknown"
+      ],
+      "confusion_matrix": [
+        [
+          190,
+          3,
+          0,
+          15
+        ],
+        [
+          3,
+          109,
+          0,
+          0
+        ],
+        [
+          12,
+          0,
+          0,
+          15
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "crop_cls_table_crop_yolo11s_cls": {
+      "images_evaluated": 111,
+      "tables_evaluated": 347,
+      "unknown_predictions": 3,
+      "unknown_rate": 0.0086,
+      "macro_f1_including_missed": 0.6573,
+      "macro_f1_known_only": 0.6611,
+      "mean_infer_ms": 52.05,
+      "per_class": {
+        "occupied": {
+          "precision": 0.8973,
+          "recall": 0.9663,
+          "f1": 0.9306,
+          "support": 208
+        },
+        "clear": {
+          "precision": 0.9604,
+          "recall": 0.8661,
+          "f1": 0.9108,
+          "support": 112
+        },
+        "dirty": {
+          "precision": 0.1579,
+          "recall": 0.1111,
+          "f1": 0.1304,
+          "support": 27
+        }
+      },
+      "confusion_matrix_labels": [
+        "occupied",
+        "clear",
+        "dirty",
+        "unknown"
+      ],
+      "confusion_matrix": [
+        [
+          201,
+          4,
+          3,
+          0
+        ],
+        [
+          0,
+          97,
+          13,
+          2
+        ],
+        [
+          23,
+          0,
+          3,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "decoupled_head1_occ_vs_unocc": {
+      "images_evaluated": 111,
+      "tables_evaluated": 347,
+      "unknown_predictions": 0,
+      "unknown_rate": 0.0,
+      "macro_f1_including_missed": 0.5983,
+      "macro_f1_known_only": 0.5983,
+      "mean_infer_ms": 56.14,
+      "per_class": {
+        "occupied": {
+          "precision": 0.8884,
+          "recall": 0.9952,
+          "f1": 0.9388,
+          "support": 208
+        },
+        "clear": {
+          "precision": 0.974,
+          "recall": 0.6696,
+          "f1": 0.7937,
+          "support": 112
+        },
+        "dirty": {
+          "precision": 0.0541,
+          "recall": 0.0741,
+          "f1": 0.0625,
+          "support": 27
+        }
+      },
+      "confusion_matrix_labels": [
+        "occupied",
+        "clear",
+        "dirty",
+        "unknown"
+      ],
+      "confusion_matrix": [
+        [
+          207,
+          1,
+          0,
+          0
+        ],
+        [
+          2,
+          75,
+          35,
+          0
+        ],
+        [
+          24,
+          1,
+          2,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
     }
   },
   "reserved_clips": {
@@ -132,9 +315,9 @@
         "detector_name": "coco_yolo11n",
         "frames_processed": 45,
         "video_duration_ms": 21120,
-        "wall_time_s": 5.882,
-        "effective_fps": 7.65,
-        "mean_infer_ms": 55.57,
+        "wall_time_s": 6.398,
+        "effective_fps": 7.03,
+        "mean_infer_ms": 57.81,
         "event_count": 2,
         "unknown_ms_by_table": {
           "T01": 2400,
@@ -156,9 +339,9 @@
         "detector_name": "coco_yolo11n",
         "frames_processed": 32,
         "video_duration_ms": 15500,
-        "wall_time_s": 9.435,
-        "effective_fps": 3.39,
-        "mean_infer_ms": 97.7,
+        "wall_time_s": 11.646,
+        "effective_fps": 2.75,
+        "mean_infer_ms": 104.52,
         "event_count": 3,
         "unknown_ms_by_table": {
           "T01": 2500,
@@ -180,9 +363,9 @@
         "detector_name": "coco_yolo11n",
         "frames_processed": 117,
         "video_duration_ms": 55680,
-        "wall_time_s": 13.911,
-        "effective_fps": 8.41,
-        "mean_infer_ms": 57.9,
+        "wall_time_s": 13.205,
+        "effective_fps": 8.86,
+        "mean_infer_ms": 53.57,
         "event_count": 5,
         "unknown_ms_by_table": {
           "T01": 2400,
@@ -208,9 +391,9 @@
         "detector_name": "clean_table_table_state_yolo11n",
         "frames_processed": 45,
         "video_duration_ms": 21120,
-        "wall_time_s": 4.717,
-        "effective_fps": 9.54,
-        "mean_infer_ms": 49.89,
+        "wall_time_s": 4.749,
+        "effective_fps": 9.48,
+        "mean_infer_ms": 49.84,
         "event_count": 0,
         "unknown_ms_by_table": {
           "T01": 21120,
@@ -232,9 +415,9 @@
         "detector_name": "clean_table_table_state_yolo11n",
         "frames_processed": 32,
         "video_duration_ms": 15500,
-        "wall_time_s": 8.763,
-        "effective_fps": 3.65,
-        "mean_infer_ms": 92.41,
+        "wall_time_s": 9.203,
+        "effective_fps": 3.48,
+        "mean_infer_ms": 93.38,
         "event_count": 0,
         "unknown_ms_by_table": {
           "T01": 15500,
@@ -256,9 +439,9 @@
         "detector_name": "clean_table_table_state_yolo11n",
         "frames_processed": 117,
         "video_duration_ms": 55680,
-        "wall_time_s": 11.797,
-        "effective_fps": 9.92,
-        "mean_infer_ms": 47.99,
+        "wall_time_s": 16.687,
+        "effective_fps": 7.01,
+        "mean_infer_ms": 72.35,
         "event_count": 0,
         "unknown_ms_by_table": {
           "T01": 55680,
@@ -271,6 +454,234 @@
           "T03": "unknown"
         },
         "events_path": "data/baselines/clip_runs/baseline_clean_table_table_state_yolo11n_clip07_couple_leaving_glasses_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      }
+    ],
+    "clean_table_table_det_yolo11s_960": [
+      {
+        "run_id": "baseline_clean_table_table_det_yolo11s_960_clip02_waiters_cleaning",
+        "camera_id": "cam_clip02",
+        "clip_id": "clip02_waiters_cleaning",
+        "detector_name": "clean_table_table_det_yolo11s_960",
+        "frames_processed": 45,
+        "video_duration_ms": 21120,
+        "wall_time_s": 14.9,
+        "effective_fps": 3.02,
+        "mean_infer_ms": 216.84,
+        "event_count": 0,
+        "unknown_ms_by_table": {
+          "T01": 21120,
+          "T02": 21120
+        },
+        "final_state_by_table": {
+          "T01": "unknown",
+          "T02": "unknown"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_clean_table_table_det_yolo11s_960_clip02_waiters_cleaning_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_clean_table_table_det_yolo11s_960_clip04_cafe_waitress_passing",
+        "camera_id": "cam_clip04",
+        "clip_id": "clip04_cafe_waitress_passing",
+        "detector_name": "clean_table_table_det_yolo11s_960",
+        "frames_processed": 32,
+        "video_duration_ms": 15500,
+        "wall_time_s": 23.682,
+        "effective_fps": 1.35,
+        "mean_infer_ms": 354.48,
+        "event_count": 0,
+        "unknown_ms_by_table": {
+          "T01": 15500,
+          "T02": 15500
+        },
+        "final_state_by_table": {
+          "T01": "unknown",
+          "T02": "unknown"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_clean_table_table_det_yolo11s_960_clip04_cafe_waitress_passing_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_clean_table_table_det_yolo11s_960_clip07_couple_leaving_glasses",
+        "camera_id": "cam_clip07",
+        "clip_id": "clip07_couple_leaving_glasses",
+        "detector_name": "clean_table_table_det_yolo11s_960",
+        "frames_processed": 117,
+        "video_duration_ms": 55680,
+        "wall_time_s": 39.004,
+        "effective_fps": 3.0,
+        "mean_infer_ms": 220.45,
+        "event_count": 0,
+        "unknown_ms_by_table": {
+          "T01": 55680,
+          "T02": 55680,
+          "T03": 55680
+        },
+        "final_state_by_table": {
+          "T01": "unknown",
+          "T02": "unknown",
+          "T03": "unknown"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_clean_table_table_det_yolo11s_960_clip07_couple_leaving_glasses_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      }
+    ],
+    "crop_cls_table_crop_yolo11s_cls": [
+      {
+        "run_id": "baseline_crop_cls_table_crop_yolo11s_cls_clip02_waiters_cleaning",
+        "camera_id": "cam_clip02",
+        "clip_id": "clip02_waiters_cleaning",
+        "detector_name": "crop_cls_table_crop_yolo11s_cls",
+        "frames_processed": 45,
+        "video_duration_ms": 21120,
+        "wall_time_s": 11.26,
+        "effective_fps": 4.0,
+        "mean_infer_ms": 137.89,
+        "event_count": 2,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400
+        },
+        "final_state_by_table": {
+          "T01": "clear",
+          "T02": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_crop_cls_table_crop_yolo11s_cls_clip02_waiters_cleaning_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_crop_cls_table_crop_yolo11s_cls_clip04_cafe_waitress_passing",
+        "camera_id": "cam_clip04",
+        "clip_id": "clip04_cafe_waitress_passing",
+        "detector_name": "crop_cls_table_crop_yolo11s_cls",
+        "frames_processed": 32,
+        "video_duration_ms": 15500,
+        "wall_time_s": 19.38,
+        "effective_fps": 1.65,
+        "mean_infer_ms": 230.49,
+        "event_count": 2,
+        "unknown_ms_by_table": {
+          "T01": 2000,
+          "T02": 2000
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "clear"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_crop_cls_table_crop_yolo11s_cls_clip04_cafe_waitress_passing_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_crop_cls_table_crop_yolo11s_cls_clip07_couple_leaving_glasses",
+        "camera_id": "cam_clip07",
+        "clip_id": "clip07_couple_leaving_glasses",
+        "detector_name": "crop_cls_table_crop_yolo11s_cls",
+        "frames_processed": 117,
+        "video_duration_ms": 55680,
+        "wall_time_s": 29.234,
+        "effective_fps": 4.0,
+        "mean_infer_ms": 150.7,
+        "event_count": 5,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400,
+          "T03": 2400
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "dirty",
+          "T03": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_crop_cls_table_crop_yolo11s_cls_clip07_couple_leaving_glasses_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      }
+    ],
+    "decoupled_head1_occ_vs_unocc": [
+      {
+        "run_id": "baseline_decoupled_head1_occ_vs_unocc_clip02_waiters_cleaning",
+        "camera_id": "cam_clip02",
+        "clip_id": "clip02_waiters_cleaning",
+        "detector_name": "decoupled_head1_occ_vs_unocc",
+        "frames_processed": 45,
+        "video_duration_ms": 21120,
+        "wall_time_s": 5.029,
+        "effective_fps": 8.95,
+        "mean_infer_ms": 54.88,
+        "event_count": 2,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_decoupled_head1_occ_vs_unocc_clip02_waiters_cleaning_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_decoupled_head1_occ_vs_unocc_clip04_cafe_waitress_passing",
+        "camera_id": "cam_clip04",
+        "clip_id": "clip04_cafe_waitress_passing",
+        "detector_name": "decoupled_head1_occ_vs_unocc",
+        "frames_processed": 32,
+        "video_duration_ms": 15500,
+        "wall_time_s": 10.086,
+        "effective_fps": 3.17,
+        "mean_infer_ms": 99.32,
+        "event_count": 2,
+        "unknown_ms_by_table": {
+          "T01": 2000,
+          "T02": 2000
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_decoupled_head1_occ_vs_unocc_clip04_cafe_waitress_passing_events.jsonl",
+        "incidents_opened": 0,
+        "incidents_resolved": 0,
+        "reviews_needed": 0
+      },
+      {
+        "run_id": "baseline_decoupled_head1_occ_vs_unocc_clip07_couple_leaving_glasses",
+        "camera_id": "cam_clip07",
+        "clip_id": "clip07_couple_leaving_glasses",
+        "detector_name": "decoupled_head1_occ_vs_unocc",
+        "frames_processed": 117,
+        "video_duration_ms": 55680,
+        "wall_time_s": 14.51,
+        "effective_fps": 8.06,
+        "mean_infer_ms": 68.93,
+        "event_count": 3,
+        "unknown_ms_by_table": {
+          "T01": 2400,
+          "T02": 2400,
+          "T03": 2400
+        },
+        "final_state_by_table": {
+          "T01": "occupied",
+          "T02": "occupied",
+          "T03": "occupied"
+        },
+        "events_path": "data/baselines/clip_runs/baseline_decoupled_head1_occ_vs_unocc_clip07_couple_leaving_glasses_events.jsonl",
         "incidents_opened": 0,
         "incidents_resolved": 0,
         "reviews_needed": 0

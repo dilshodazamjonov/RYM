@@ -7,11 +7,52 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
+import cv2
 from dotenv import load_dotenv
 
 from delever_vision.config import CameraConfig
-from delever_vision.detector import CleanTableModelDetector, CocoYoloTableDetector
+from delever_vision.detector import (
+    CleanTableModelDetector,
+    CocoYoloTableDetector,
+    DecoupledTableClassifierDetector,
+    TableCropClassifierDetector,
+)
 from delever_vision.pipeline import run_video_pipeline
+from delever_vision.tabletop_change import TabletopChangeScorer
+
+
+def _build_reference_scorer(
+    cam_cfg: CameraConfig,
+    video_path: Path,
+    reference_frame: Path | None,
+    reference_ts_ms: int | None,
+    change_threshold: float,
+) -> TabletopChangeScorer | None:
+    if reference_frame is None and reference_ts_ms is None:
+        return None
+    ref_img = None
+    if reference_frame is not None:
+        ref_img = cv2.imread(str(reference_frame))
+        if ref_img is None:
+            raise FileNotFoundError(f"Could not read reference frame image: {reference_frame}")
+    elif reference_ts_ms is not None:
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            raise FileNotFoundError(f"Could not open video for reference frame: {video_path}")
+        try:
+            cap.set(cv2.CAP_PROP_POS_MSEC, float(reference_ts_ms))
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                raise RuntimeError(f"Failed to read frame at {reference_ts_ms} ms from {video_path}")
+            ref_img = frame
+        finally:
+            cap.release()
+
+    scorer = TabletopChangeScorer(change_threshold=change_threshold)
+    for t in cam_cfg.tables:
+        if not t.excluded:
+            scorer.register_reference_frame(t.table_id, ref_img, t.table_outline)
+    return scorer
 
 
 def main() -> None:
@@ -22,15 +63,39 @@ def main() -> None:
     parser.add_argument("--run-id", type=str, default="demo1", help="Deterministic run_id")
     parser.add_argument(
         "--backend",
-        choices=["coco", "clean_table"],
-        default="clean_table",
-        help="Detector backend (default: clean_table)",
+        choices=["coco", "clean_table", "crop_cls", "decoupled"],
+        default="crop_cls",
+        help="Detector backend (default: crop_cls)",
     )
     parser.add_argument(
         "--weights",
         type=str,
         default=None,
-        help="YOLO weights path (defaults to weights/table_state_yolo11n.pt for clean_table or data/models/yolo11n.pt for coco)",
+        help="YOLO weights path (or Stage-1 occupancy weights when --backend decoupled)",
+    )
+    parser.add_argument(
+        "--dirty-weights",
+        type=str,
+        default=None,
+        help="Stage-2 cleanliness weights when --backend decoupled",
+    )
+    parser.add_argument(
+        "--reference-frame",
+        type=Path,
+        default=None,
+        help="Optional clean-room reference image for lighting-invariant tabletop change detection",
+    )
+    parser.add_argument(
+        "--reference-ts-ms",
+        type=int,
+        default=None,
+        help="Optional timestamp (ms) in the input video where tables are clean to extract reference",
+    )
+    parser.add_argument(
+        "--change-threshold",
+        type=float,
+        default=0.28,
+        help="TabletopChangeScorer threshold (0..1) when reference frame is supplied",
     )
     parser.add_argument("--out-events", type=Path, required=True, help="Output JSONL path")
     parser.add_argument("--snapshots-dir", type=Path, default=None, help="Optional snapshot dir")
@@ -39,10 +104,24 @@ def main() -> None:
 
     cam_cfg = CameraConfig.from_json_file(args.config)
     video_path = args.video or Path(cam_cfg.video_path)
+    change_scorer = _build_reference_scorer(
+        cam_cfg, video_path, args.reference_frame, args.reference_ts_ms, args.change_threshold
+    )
 
     if args.backend == "coco":
         coco_weights = args.weights or "data/models/yolo11n.pt"
-        detector = CocoYoloTableDetector(weights=coco_weights)
+        detector = CocoYoloTableDetector(weights=coco_weights, change_scorer=change_scorer)
+    elif args.backend == "crop_cls":
+        cls_weights = args.weights or "weights/table_crop_yolo11s_cls.pt"
+        detector = TableCropClassifierDetector(weights=cls_weights, change_scorer=change_scorer)
+    elif args.backend == "decoupled":
+        occ_weights = args.weights or "weights/head1_occ_vs_unocc.pt"
+        dirty_weights = args.dirty_weights or "weights/head2_clear_vs_dirty.pt"
+        detector = DecoupledTableClassifierDetector(
+            occ_weights=occ_weights,
+            dirty_weights=dirty_weights,
+            change_scorer=change_scorer,
+        )
     else:
         table_weights = args.weights or "weights/table_state_yolo11n.pt"
         detector = CleanTableModelDetector(

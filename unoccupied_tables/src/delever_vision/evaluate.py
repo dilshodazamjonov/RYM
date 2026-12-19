@@ -25,6 +25,9 @@ from delever_vision.detector import (
     BaseTableDetector,
     CleanTableModelDetector,
     CocoYoloTableDetector,
+    DecoupledTableClassifierDetector,
+    TableCropClassifierDetector,
+    crop_normalized_box,
 )
 from delever_vision.geometry import bbox_intersection_area, bbox_iou
 from delever_vision.pipeline import run_video_pipeline
@@ -122,13 +125,11 @@ def evaluate_on_frozen_test_split(
                 continue
 
             t0 = time.perf_counter()
-            if isinstance(det, CocoYoloTableDetector):
+            raw_dets: list[Any] = []
+            if isinstance(det, (CocoYoloTableDetector, CleanTableModelDetector)):
                 raw_dets = det.run_raw_detections(frame)
-            elif isinstance(det, CleanTableModelDetector):
-                raw_dets = det.run_raw_detections(frame)
-            else:
+            elif not isinstance(det, (TableCropClassifierDetector, DecoupledTableClassifierDetector)):
                 raise TypeError(f"Unsupported detector type for image eval: {type(det)}")
-            infer_ms.append((time.perf_counter() - t0) * 1000.0)
 
             for line in lbl_path.read_text(encoding="utf-8").splitlines():
                 parts = line.strip().split()
@@ -140,12 +141,20 @@ def evaluate_on_frozen_test_split(
                 )
                 if isinstance(det, CocoYoloTableDetector):
                     pred_cls = _predict_box_state_coco(gt_box, raw_dets)
-                else:
+                elif isinstance(det, CleanTableModelDetector):
                     pred_cls = _predict_box_state_clean_table(gt_box, raw_dets)
+                elif isinstance(det, TableCropClassifierDetector):
+                    crop = crop_normalized_box(frame, gt_box, context_pad=det.context_pad)
+                    pred_cls, _, _ = det.classify_crop(crop)
+                else:
+                    wide = crop_normalized_box(frame, gt_box, context_pad=det.occ_context_pad)
+                    tight = crop_normalized_box(frame, gt_box, context_pad=det.dirty_context_pad)
+                    pred_cls, _, _ = det.classify_table_crops(wide, tight)
                 y_true.append(gt_cls)
                 y_pred.append(pred_cls)
                 if pred_cls == "unknown":
                     unknown_count += 1
+            infer_ms.append((time.perf_counter() - t0) * 1000.0)
 
         known_pairs = [(t, p) for t, p in zip(y_true, y_pred) if p != "unknown"]
         known_true = [t for t, _ in known_pairs]

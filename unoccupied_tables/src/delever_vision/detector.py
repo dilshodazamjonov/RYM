@@ -24,6 +24,7 @@ from delever_vision.geometry import (
     polygon_to_bbox,
 )
 from delever_vision.state_machine import TableObservation
+from delever_vision.tabletop_change import TabletopChangeScorer
 
 
 # COCO class IDs relevant to dining-room table monitoring
@@ -104,6 +105,7 @@ class CocoYoloTableDetector(BaseTableDetector):
         dish_conf: float = 0.20,
         imgsz: int = 640,
         device: str | None = None,
+        change_scorer: TabletopChangeScorer | None = None,
     ) -> None:
         from ultralytics import YOLO
 
@@ -114,6 +116,7 @@ class CocoYoloTableDetector(BaseTableDetector):
         self.dish_conf = dish_conf
         self.imgsz = imgsz
         self.device = device
+        self.change_scorer = change_scorer
         self._target_classes = sorted({COCO_PERSON_CLASS, *COCO_DISH_CLASSES})
 
     def run_raw_detections(self, frame: np.ndarray) -> list[Detection]:
@@ -184,7 +187,7 @@ class CocoYoloTableDetector(BaseTableDetector):
         observations: dict[str, TableObservation] = {}
         for table in camera_config.tables:
             observations[table.table_id] = self._observe_table(
-                table, ts_ms, people, dishes, frame_quality
+                table, ts_ms, people, dishes, frame_quality, frame=frame
             )
         return observations, detections
 
@@ -195,6 +198,7 @@ class CocoYoloTableDetector(BaseTableDetector):
         people: list[Detection],
         dishes: list[Detection],
         frame_quality: float,
+        frame: np.ndarray | None = None,
     ) -> TableObservation:
         seated_confs: list[float] = []
         person_in_area = False
@@ -266,13 +270,29 @@ class CocoYoloTableDetector(BaseTableDetector):
         seated_present = len(seated_confs) > 0
         items_present = len(dish_confs) > 0
 
+        # Fixed-camera lighting-invariant tabletop change fallback catches dishes/glasses
+        # missed by zero-shot COCO (e.g. transparent glassware or distant trays)
+        change_conf: float | None = None
+        if (
+            not seated_present
+            and not items_present
+            and frame is not None
+            and self.change_scorer is not None
+            and self.change_scorer.has_reference(table.table_id)
+        ):
+            chg = self.change_scorer.score_frame(table.table_id, frame, table.table_outline)
+            if chg.items_detected:
+                items_present = True
+                change_conf = min(0.95, max(0.55, chg.score))
+
         if seated_present:
             # A seated guest leaning slightly over their own table is normal, not camera occlusion
             effective_occlusion = min(max_tabletop_occlusion, 0.30)
             conf = float(np.mean(seated_confs)) * frame_quality
         elif items_present:
             effective_occlusion = max_tabletop_occlusion
-            conf = float(np.mean(dish_confs)) * frame_quality
+            base_conf = float(np.mean(dish_confs)) if dish_confs else (change_conf or 0.70)
+            conf = base_conf * frame_quality
         else:
             effective_occlusion = max_tabletop_occlusion
             conf = 0.85 * frame_quality
@@ -430,15 +450,22 @@ class CleanTableModelDetector(BaseTableDetector):
         detections = self.run_raw_detections(frame)
         observations: dict[str, TableObservation] = {}
         for table in camera_config.tables:
+            # Match against union of tabletop and seat zones since table-state detectors
+            # predict full table+chair regions rather than bare tabletops only.
+            all_pts = list(table.table_outline)
+            for sz in table.seat_zones:
+                all_pts.extend(sz.polygon)
+            union_box = polygon_to_bbox(all_pts)
             table_box = polygon_to_bbox(table.table_outline)
+
             best_det: Detection | None = None
             best_score = 0.0
             for d in detections:
                 if d.label not in {"occupied", "clear", "dirty"}:
                     continue
-                iou = bbox_iou(d.box_norm, table_box)
-                if iou > best_score:
-                    best_score = iou
+                score = max(bbox_iou(d.box_norm, table_box), bbox_iou(d.box_norm, union_box))
+                if score > best_score:
+                    best_score = score
                     best_det = d
 
             if best_det is None or best_score < 0.15:
@@ -463,4 +490,360 @@ class CleanTableModelDetector(BaseTableDetector):
                 person_in_table_area=(best_det.label == "occupied"),
                 items_present=(best_det.label == "dirty"),
             )
+        return observations, detections
+
+
+def crop_normalized_box(
+    frame: np.ndarray,
+    box_norm: tuple[float, float, float, float],
+    context_pad: float = 0.15,
+) -> np.ndarray:
+    """Crop a normalized (x1, y1, x2, y2) box with relative context padding."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = box_norm
+    bw, bh = max(1e-4, x2 - x1), max(1e-4, y2 - y1)
+    px1 = max(0, int(round((x1 - context_pad * bw) * w)))
+    py1 = max(0, int(round((y1 - context_pad * bh) * h)))
+    px2 = min(w, int(round((x2 + context_pad * bw) * w)))
+    py2 = min(h, int(round((y2 + context_pad * bh) * h)))
+    if px2 <= px1 or py2 <= py1:
+        return frame
+    return frame[py1:py2, px1:px2]
+
+
+class TableCropClassifierDetector(BaseTableDetector):
+    """Fixed-camera table-crop 3-class classifier (occupied / clear / dirty).
+
+    Crops each configured table region at full resolution (e.g. 224x224) so
+    small dishes/cups/trays are clearly visible and rare `dirty` states can be
+    class-balanced cleanly during training.
+    """
+
+    name = "table_crop_cls"
+
+    def __init__(
+        self,
+        weights: str | Path,
+        imgsz: int = 224,
+        context_pad: float = 0.15,
+        dirty_prob_threshold: float = 0.35,
+        min_conf_threshold: float = 0.45,
+        device: str | None = None,
+        change_scorer: TabletopChangeScorer | None = None,
+    ) -> None:
+        from ultralytics import YOLO
+
+        self.weights = str(weights)
+        self.name = f"crop_cls_{Path(weights).stem}"
+        self.model = YOLO(self.weights)
+        self.imgsz = imgsz
+        self.context_pad = context_pad
+        self.dirty_prob_threshold = dirty_prob_threshold
+        self.min_conf_threshold = min_conf_threshold
+        self.device = device
+        self.change_scorer = change_scorer
+
+    def classify_crop(self, crop: np.ndarray) -> tuple[str, float, dict[str, float]]:
+        """Return (predicted_label, confidence, probs_by_class) for a single table crop."""
+        results = self.model.predict(
+            crop, imgsz=self.imgsz, device=self.device, verbose=False
+        )
+        if not results or results[0].probs is None:
+            return "unknown", 0.0, {}
+        res = results[0]
+        names = res.names or {}
+        probs_vec = res.probs.data.cpu().numpy()
+        probs_by_class: dict[str, float] = {}
+        for idx, p in enumerate(probs_vec):
+            raw = str(names.get(idx, idx))
+            norm = normalize_table_class_name(raw) or raw
+            probs_by_class[norm] = float(p)
+
+        top_label = max(probs_by_class, key=probs_by_class.get)
+        top_conf = probs_by_class[top_label]
+
+        # Recall-aware dirty decision: when table is not strongly occupied and
+        # dirty probability exceeds threshold, prefer dirty over clear.
+        dirty_p = probs_by_class.get("dirty", 0.0)
+        occ_p = probs_by_class.get("occupied", 0.0)
+        if dirty_p >= self.dirty_prob_threshold and dirty_p >= occ_p * 0.85:
+            return "dirty", dirty_p, probs_by_class
+
+        if top_conf < self.min_conf_threshold:
+            return "unknown", top_conf, probs_by_class
+        return top_label, top_conf, probs_by_class
+
+    def detect_frame(
+        self,
+        frame: np.ndarray | None,
+        ts_ms: int,
+        camera_config: CameraConfig,
+    ) -> tuple[dict[str, TableObservation], list[Detection]]:
+        ok, frame_quality = is_frame_healthy(frame)
+        if not ok or frame is None:
+            return (
+                {
+                    t.table_id: TableObservation(
+                        ts_ms=ts_ms, frame_ok=False, confidence=0.0, occlusion_ratio=1.0
+                    )
+                    for t in camera_config.tables
+                },
+                [],
+            )
+
+        observations: dict[str, TableObservation] = {}
+        detections: list[Detection] = []
+        for table in camera_config.tables:
+            all_pts = list(table.table_outline)
+            for sz in table.seat_zones:
+                all_pts.extend(sz.polygon)
+            union_box = polygon_to_bbox(all_pts)
+            crop = crop_normalized_box(frame, union_box, context_pad=self.context_pad)
+            label, conf, _ = self.classify_crop(crop)
+
+            # Fixed-camera clean-reference change fallback when classifier sees clear
+            if (
+                label == "clear"
+                and self.change_scorer is not None
+                and self.change_scorer.has_reference(table.table_id)
+            ):
+                chg = self.change_scorer.score_frame(table.table_id, frame, table.table_outline)
+                if chg.items_detected:
+                    label = "dirty"
+                    conf = max(conf, min(0.95, chg.score))
+
+            eff_conf = conf * frame_quality
+
+            detections.append(
+                Detection(
+                    label=label,
+                    class_id=-1,
+                    confidence=eff_conf,
+                    box_norm=union_box,
+                )
+            )
+
+            if label == "unknown":
+                observations[table.table_id] = TableObservation(
+                    ts_ms=ts_ms,
+                    frame_ok=True,
+                    occlusion_ratio=0.0,
+                    confidence=min(eff_conf, 0.25),
+                    seated_person_present=False,
+                    person_in_table_area=False,
+                    items_present=False,
+                )
+            else:
+                observations[table.table_id] = TableObservation(
+                    ts_ms=ts_ms,
+                    frame_ok=True,
+                    occlusion_ratio=0.0,
+                    confidence=eff_conf,
+                    seated_person_present=(label == "occupied"),
+                    person_in_table_area=(label == "occupied"),
+                    items_present=(label == "dirty"),
+                )
+        return observations, detections
+
+
+def _predict_binary_probs(
+    model: Any,
+    crop: np.ndarray,
+    imgsz: int = 224,
+    device: str | None = None,
+) -> dict[str, float]:
+    """Run a YOLO-cls model and return normalized class-name -> probability map."""
+    results = model.predict(crop, imgsz=imgsz, device=device, verbose=False)
+    if not results or results[0].probs is None:
+        return {}
+    res = results[0]
+    names = res.names or {}
+    probs_vec = res.probs.data.cpu().numpy()
+    out: dict[str, float] = {}
+    for idx, p in enumerate(probs_vec):
+        key = str(names.get(idx, idx)).strip().lower().replace("-", "_").replace(" ", "_")
+        out[key] = float(p)
+    return out
+
+
+class DecoupledTableClassifierDetector(BaseTableDetector):
+    """Two-stage decoupled fixed-camera table classifier.
+
+    Stage 1 (Occupancy Head): `occupied` vs `unoccupied` on the wider table+seat crop.
+      Trained with oversampled `dirty` examples inside `unoccupied` so dishes/trays
+      cannot be used as a shortcut for `occupied`.
+    Stage 2 (Cleanliness Head): `clear` vs `dirty` on the tight tabletop-only crop,
+      run ONLY when Stage 1 reports `unoccupied` — eliminating competition with `occupied`.
+    Optional fixed-camera `TabletopChangeScorer` boosts dirty recall on eye-level or
+      out-of-domain views when a clean tabletop reference is registered.
+    """
+
+    name = "decoupled_v3"
+
+    def __init__(
+        self,
+        occ_weights: str | Path | None = None,
+        dirty_weights: str | Path | None = None,
+        *,
+        occ_predictor: Any = None,
+        dirty_predictor: Any = None,
+        change_scorer: TabletopChangeScorer | None = None,
+        imgsz: int = 224,
+        occ_context_pad: float = 0.15,
+        dirty_context_pad: float = -0.05,
+        occ_threshold: float = 0.55,
+        dirty_threshold: float = 0.45,
+        min_conf_threshold: float = 0.55,
+        device: str | None = None,
+    ) -> None:
+        self.imgsz = imgsz
+        self.occ_context_pad = occ_context_pad
+        self.dirty_context_pad = dirty_context_pad
+        self.occ_threshold = occ_threshold
+        self.dirty_threshold = dirty_threshold
+        self.min_conf_threshold = min_conf_threshold
+        self.device = device
+        self.change_scorer = change_scorer
+
+        if occ_predictor is not None:
+            self._occ_fn = occ_predictor
+        elif occ_weights is not None:
+            from ultralytics import YOLO
+
+            occ_model = YOLO(str(occ_weights))
+            self._occ_fn = lambda crop: _predict_binary_probs(
+                occ_model, crop, imgsz=self.imgsz, device=self.device
+            )
+            self.name = f"decoupled_{Path(occ_weights).stem}"
+        else:
+            raise ValueError("Provide either occ_weights or occ_predictor")
+
+        if dirty_predictor is not None:
+            self._dirty_fn = dirty_predictor
+        elif dirty_weights is not None:
+            from ultralytics import YOLO
+
+            dirty_model = YOLO(str(dirty_weights))
+            self._dirty_fn = lambda crop: _predict_binary_probs(
+                dirty_model, crop, imgsz=self.imgsz, device=self.device
+            )
+        else:
+            raise ValueError("Provide either dirty_weights or dirty_predictor")
+
+    def classify_table_crops(
+        self,
+        wide_crop: np.ndarray,
+        tight_crop: np.ndarray,
+        *,
+        table_id: str | None = None,
+    ) -> tuple[str, float, dict[str, float]]:
+        """Run Stage 1 (occupied vs unoccupied) then Stage 2 (clear vs dirty)."""
+        occ_probs = self._occ_fn(wide_crop)
+        if not occ_probs:
+            return "unknown", 0.0, {}
+
+        p_occ = occ_probs.get("occupied", 0.0)
+        p_unocc = occ_probs.get("unoccupied", 1.0 - p_occ)
+        occ_conf = max(p_occ, p_unocc)
+
+        if occ_conf < self.min_conf_threshold:
+            return "unknown", occ_conf, {"p_occ": p_occ, "p_unocc": p_unocc}
+
+        if p_occ >= self.occ_threshold:
+            return "occupied", p_occ, {"p_occ": p_occ, "p_unocc": p_unocc}
+
+        # Stage 2: Unoccupied -> classify tight tabletop surface as clear vs dirty
+        dirty_probs = self._dirty_fn(tight_crop)
+        if not dirty_probs:
+            return "unknown", 0.0, {"p_occ": p_occ, "p_unocc": p_unocc}
+
+        p_dirty = dirty_probs.get("dirty", 0.0)
+        p_clear = dirty_probs.get("clear", 1.0 - p_dirty)
+        clean_conf = max(p_dirty, p_clear)
+
+        details = {
+            "p_occ": p_occ,
+            "p_unocc": p_unocc,
+            "p_dirty": p_dirty,
+            "p_clear": p_clear,
+        }
+
+        # Optional fixed-camera clean-reference change signal
+        if (
+            self.change_scorer is not None
+            and table_id is not None
+            and self.change_scorer.has_reference(table_id)
+        ):
+            change = self.change_scorer.score_crop(table_id, tight_crop)
+            details["change_score"] = change.score
+            # Strong structural tabletop change overrides borderline clear predictions
+            if change.items_detected and p_dirty >= 0.20:
+                eff_dirty = max(p_dirty, change.score)
+                return "dirty", float(eff_dirty), details
+
+        if p_dirty >= self.dirty_threshold:
+            return "dirty", p_dirty, details
+
+        if clean_conf < self.min_conf_threshold:
+            return "unknown", clean_conf, details
+
+        return "clear", p_clear, details
+
+    def detect_frame(
+        self,
+        frame: np.ndarray | None,
+        ts_ms: int,
+        camera_config: CameraConfig,
+    ) -> tuple[dict[str, TableObservation], list[Detection]]:
+        ok, frame_quality = is_frame_healthy(frame)
+        if not ok or frame is None:
+            return (
+                {
+                    t.table_id: TableObservation(
+                        ts_ms=ts_ms, frame_ok=False, confidence=0.0, occlusion_ratio=1.0
+                    )
+                    for t in camera_config.tables
+                },
+                [],
+            )
+
+        observations: dict[str, TableObservation] = {}
+        detections: list[Detection] = []
+        for table in camera_config.tables:
+            all_pts = list(table.table_outline)
+            for sz in table.seat_zones:
+                all_pts.extend(sz.polygon)
+            union_box = polygon_to_bbox(all_pts)
+            table_box = polygon_to_bbox(table.table_outline)
+
+            wide_crop = crop_normalized_box(frame, union_box, context_pad=self.occ_context_pad)
+            tight_crop = crop_normalized_box(frame, table_box, context_pad=0.02)
+            label, conf, _ = self.classify_table_crops(
+                wide_crop, tight_crop, table_id=table.table_id
+            )
+            eff_conf = conf * frame_quality
+
+            detections.append(
+                Detection(label=label, class_id=-1, confidence=eff_conf, box_norm=union_box)
+            )
+            if label == "unknown":
+                observations[table.table_id] = TableObservation(
+                    ts_ms=ts_ms,
+                    frame_ok=True,
+                    occlusion_ratio=0.0,
+                    confidence=min(eff_conf, 0.25),
+                    seated_person_present=False,
+                    person_in_table_area=False,
+                    items_present=False,
+                )
+            else:
+                observations[table.table_id] = TableObservation(
+                    ts_ms=ts_ms,
+                    frame_ok=True,
+                    occlusion_ratio=0.0,
+                    confidence=eff_conf,
+                    seated_person_present=(label == "occupied"),
+                    person_in_table_area=(label == "occupied"),
+                    items_present=(label == "dirty"),
+                )
         return observations, detections
