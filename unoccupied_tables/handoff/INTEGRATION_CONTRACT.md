@@ -32,3 +32,16 @@ One compact JSON object per line, matching `tasks.md`:
   - `cleaning_opened` — includes `incident_id`, `duration_ms`, optional `snapshot_path`
   - `cleaning_resolved` — shares the exact same `incident_id` and `table_id`, includes total `duration_ms` and optional `snapshot_path`
   - `review_needed` — shares the exact same `incident_id` and `table_id` when guests reoccupy an uncleared table before visible clearing
+
+## 3. Live Process Outputs (For Web App & Live Notifications)
+
+Run `scripts/run_live_process.py` to process a video stream and emit both strict backend events and site-ready live notifications:
+
+- **Clean tabletop reference (automatic):**
+  - `--reference-video <12am_or_quiet.mp4>` — scans the earliest 12 AM / quiet recording and builds a per-table temporal-median clean reference crop.
+  - `--reference-frame <clean_12am.jpg>` — registers clean references from a single empty-room snapshot.
+  - `--auto-reference` — automatically finds the fewest-people / cleanest frames per table from the input video itself.
+- **Strict backend JSONL (`--out-events`):** Flushed line-by-line in real time with ONLY Section 2 contract keys (validated against `visitors_monitoring`'s `parse_table_event_line`).
+- **Live site notifications (`--out-notifications` and/or `--stream-stdout`):** One NDJSON object per transition with `action` (`occupied` | `emptied_clean` | `emptied_dirty` | `needs_cleaning` | `cleaned` | `review_needed` | `visibility_lost` | `visibility_restored`), `table_id`, `zone`, `seat_count`, `ts_ms`, `state`, `message`, `event_id`, and optional `incident_id` / `duration_ms` / `snapshot_path`.
+- **Live floor snapshot (`--out-live-state`):** Atomically updated JSON (`tables[]`, `open_cleaning_alerts[]`, `recent_notifications[]`) so the web UI can render current occupancy & dirty alerts without replaying the entire log.
+- **Offline shift analytics (`--out-analytics`, `--out-heatmap`, optional `--compare-events`):** Generated post-run (not live) with occupancy, turnover, cleaning delays, seating heatmap PNG, and multi-case location-issue flags.
