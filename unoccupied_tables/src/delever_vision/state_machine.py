@@ -90,11 +90,46 @@ class TableStateMachine:
         self._clear_confirm_ms: int = 0
         self._observed_dirty_ms: int = 0
         self._dirty_started_ts_ms: int | None = None
+        self._last_cleared_ts_ms: int | None = None
         self._visit_started_ts_ms: int | None = None
         self._unknown_total_ms: int = 0
 
         self.open_incident: OpenIncident | None = None
         self.events: list[TableEvent] = []
+
+    def disable_dirty_status(
+        self, ts_ms: int, *, reason: str = "dirty_disabled_by_system"
+    ) -> list[TableEvent]:
+        """Disable dirty detection on this table and cleanly close any active dirty/cleaning state."""
+        self.cfg = self.cfg.model_copy(update={"enable_dirty_detection": False})
+        emitted: list[TableEvent] = []
+        if self.open_incident is not None:
+            inc = self.open_incident
+            total_delay_ms = max(0, ts_ms - inc.dirty_started_ts_ms)
+            emitted.append(
+                self._emit(
+                    ts_ms,
+                    "cleaning_resolved",
+                    incident_id=inc.incident_id,
+                    duration_ms=total_delay_ms,
+                    confidence=1.0,
+                    reason=reason,
+                )
+            )
+            self.open_incident = None
+        self._reset_dirty_tracking()
+        self._smooth_items = False
+        if self.state == TableState.DIRTY:
+            self._last_cleared_ts_ms = ts_ms
+            emitted.extend(
+                self._transition(
+                    TableState.CLEAR,
+                    ts_ms,
+                    confidence=1.0,
+                    reason=reason,
+                )
+            )
+        return emitted
 
     @property
     def unknown_total_ms(self) -> int:
@@ -288,7 +323,7 @@ class TableStateMachine:
                         self._smooth_items = obs.items_present
                     else:
                         # Bootstrap initial known state
-                        init_state = self._infer_bootstrap_state()
+                        init_state = self._infer_bootstrap_state(obs)
                         if init_state == TableState.OCCUPIED:
                             self._visit_started_ts_ms = obs.ts_ms
                         elif init_state == TableState.DIRTY:
@@ -338,10 +373,11 @@ class TableStateMachine:
 
         return emitted
 
-    def _infer_bootstrap_state(self) -> TableState:
+    def _infer_bootstrap_state(self, obs: TableObservation | None = None) -> TableState:
         if self._smooth_seated:
             return TableState.OCCUPIED
-        if self._smooth_items:
+        conf_ok = obs is None or obs.confidence >= self.cfg.min_dirty_confidence
+        if self.cfg.enable_dirty_detection and self._smooth_items and conf_ok:
             return TableState.DIRTY
         return TableState.CLEAR
 
@@ -364,10 +400,22 @@ class TableStateMachine:
                 )
         else:
             self._seated_ms = 0
-            # Edge case: items placed on a clear table without seated guests
-            if self._smooth_items and not obs.person_in_table_area:
+            in_cooldown = (
+                self._last_cleared_ts_ms is not None
+                and (obs.ts_ms - self._last_cleared_ts_ms) < self.cfg.post_clear_cooldown_ms
+            )
+            # Edge case: items placed on a clear table without prior seated guests.
+            # Requires stricter sustained duration + higher confidence to crush false positives.
+            if (
+                self.cfg.enable_dirty_detection
+                and not in_cooldown
+                and self._smooth_items
+                and not obs.person_in_table_area
+                and obs.confidence >= self.cfg.clear_to_dirty_min_confidence
+            ):
                 self._dirty_confirm_ms += dt
-                if self._dirty_confirm_ms >= self.cfg.dirty_confirm_ms:
+                req_ms = max(self.cfg.dirty_confirm_ms, self.cfg.clear_to_dirty_confirm_ms)
+                if self._dirty_confirm_ms >= req_ms:
                     self._dirty_confirm_ms = 0
                     self._dirty_started_ts_ms = obs.ts_ms
                     self._observed_dirty_ms = 0
@@ -401,7 +449,11 @@ class TableStateMachine:
         self._absence_ms = 0
         self._visit_started_ts_ms = None
 
-        if self._smooth_items:
+        if (
+            self.cfg.enable_dirty_detection
+            and self._smooth_items
+            and obs.confidence >= self.cfg.min_dirty_confidence
+        ):
             self._dirty_started_ts_ms = departure_ts
             # Credit observed absence time since departure toward cleaning delay
             self._observed_dirty_ms = obs.ts_ms - departure_ts
@@ -461,6 +513,7 @@ class TableStateMachine:
                     )
                     self.open_incident = None
                 self._reset_dirty_tracking()
+                self._last_cleared_ts_ms = obs.ts_ms
                 emitted.extend(
                     self._transition(
                         TableState.CLEAR,

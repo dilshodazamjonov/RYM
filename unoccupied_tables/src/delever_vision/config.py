@@ -58,6 +58,10 @@ class TableConfig(BaseModel):
         default=False,
         description="Exclude table from live alerts (e.g. reserved, closed, obstructed)",
     )
+    monitor_dirty: bool = Field(
+        default=True,
+        description="Enable dirty/cleaning detection for this table (set false for occupancy-only or condiment bars)",
+    )
     notes: str = Field(default="", description="Optional operator note")
 
     @field_validator("table_outline")
@@ -86,11 +90,37 @@ class StateMachineConfig(BaseModel):
         description="Sustained seated presence to flag reoccupation of a dirty table (lets waiters clear/wipe safely)",
     )
 
-    # Confirming dirty / clear transitions
+    # Dirty detection control & false-positive suppression
+    enable_dirty_detection: bool = Field(
+        default=True,
+        description="Master switch to enable/disable dirty status and cleaning alerts for this table",
+    )
+    min_dirty_confidence: float = Field(
+        default=0.55,
+        ge=0.0,
+        le=1.0,
+        description="Minimum observation confidence required to enter dirty state",
+    )
     dirty_confirm_ms: int = Field(
         default=4000,
         ge=500,
         description="Sustained visible items required to confirm dirty state",
+    )
+    clear_to_dirty_confirm_ms: int = Field(
+        default=10000,
+        ge=500,
+        description="Stricter sustained duration required for CLEAR -> DIRTY without a prior seated guest",
+    )
+    clear_to_dirty_min_confidence: float = Field(
+        default=0.70,
+        ge=0.0,
+        le=1.0,
+        description="Higher confidence required for CLEAR -> DIRTY without a prior seated guest",
+    )
+    post_clear_cooldown_ms: int = Field(
+        default=15000,
+        ge=0,
+        description="Cooldown after DIRTY -> CLEAR before CLEAR -> DIRTY can re-trigger on flicker",
     )
     clear_confirm_ms: int = Field(
         default=6000,

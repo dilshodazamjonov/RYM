@@ -166,6 +166,7 @@ def _write_live_state_snapshot(
                 "seat_count": tcfg.seat_count,
                 "state": sm.state.value,
                 "is_occupied": sm.state == TableState.OCCUPIED,
+                "dirty_monitoring_enabled": sm.cfg.enable_dirty_detection,
                 "needs_cleaning": inc is not None,
                 "observed_dirty_ms": sm.observed_dirty_ms,
                 "incident_id": inc.incident_id if inc is not None else None,
@@ -245,7 +246,13 @@ def run_live_table_process(
             run_id=run_id,
             camera_id=camera_config.camera_id,
             table_id=t.table_id,
-            config=camera_config.thresholds,
+            config=camera_config.thresholds.model_copy(
+                update={
+                    "enable_dirty_detection": (
+                        camera_config.thresholds.enable_dirty_detection and t.monitor_dirty
+                    )
+                }
+            ),
             initial_state=TableState.UNKNOWN,
         )
         for t in camera_config.tables

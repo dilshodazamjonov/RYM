@@ -87,7 +87,19 @@ def main() -> None:
         default=None,
         help="Optional directory to save extracted clean reference crops + reference_manifest.json",
     )
-    parser.add_argument("--change-threshold", type=float, default=0.28)
+    parser.add_argument("--change-threshold", type=float, default=0.34)
+    parser.add_argument(
+        "--disable-dirty",
+        action="store_true",
+        help="Disable dirty/cleaning alerts system-wide (track occupied/clear/unknown only)",
+    )
+    parser.add_argument(
+        "--disable-dirty-table",
+        type=str,
+        action="append",
+        default=[],
+        help="Disable dirty detection for a specific table_id (repeatable, e.g. --disable-dirty-table T06)",
+    )
 
     # Live outputs for Dilshod's site/backend
     parser.add_argument("--out-events", type=Path, required=True, help="Dilshod-contract JSONL output")
@@ -117,6 +129,15 @@ def main() -> None:
     args = parser.parse_args()
 
     cam_cfg = CameraConfig.from_json_file(args.config)
+    if args.disable_dirty:
+        cam_cfg.thresholds = cam_cfg.thresholds.model_copy(
+            update={"enable_dirty_detection": False}
+        )
+    if args.disable_dirty_table:
+        disabled_set = set(args.disable_dirty_table)
+        for tbl in cam_cfg.tables:
+            if tbl.table_id in disabled_set:
+                tbl.monitor_dirty = False
     if args.demo_fast_timers:
         cam_cfg.thresholds = cam_cfg.thresholds.model_copy(
             update={
@@ -182,11 +203,11 @@ def main() -> None:
         detector = CocoYoloTableDetector(
             weights=coco_w,
             person_conf=0.30,
-            dish_conf=0.25,
+            dish_conf=0.40,
             imgsz=960,
             change_scorer=change_scorer,
             tableware_weights=tw_p if tw_p.exists() else None,
-            tableware_conf=0.35,
+            tableware_conf=0.45,
         )
     elif args.backend == "hybrid_cctv":
         occ_w = args.weights or "weights/table_crop_yolo11s_cls.pt"

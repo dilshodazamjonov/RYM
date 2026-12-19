@@ -201,7 +201,8 @@
         }
       ],
       "excluded": false,
-      "notes": "Front-right lower round black table"
+      "monitor_dirty": false,
+      "notes": "Front-right lower round black table (occupancy-only; permanent self-serve cups)"
     },
     {
       "table_id": "T07",
@@ -229,7 +230,8 @@
         }
       ],
       "excluded": false,
-      "notes": "Front-right upper round black table"
+      "monitor_dirty": false,
+      "notes": "Front-right upper round black table (occupancy-only; permanent condiment station)"
     }
   ],
   "thresholds": {

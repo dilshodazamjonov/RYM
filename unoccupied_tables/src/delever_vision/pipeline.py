@@ -134,7 +134,13 @@ def run_video_pipeline(
             run_id=run_id,
             camera_id=camera_config.camera_id,
             table_id=t.table_id,
-            config=camera_config.thresholds,
+            config=camera_config.thresholds.model_copy(
+                update={
+                    "enable_dirty_detection": (
+                        camera_config.thresholds.enable_dirty_detection and t.monitor_dirty
+                    )
+                }
+            ),
             initial_state=TableState.UNKNOWN,
         )
         for t in camera_config.tables

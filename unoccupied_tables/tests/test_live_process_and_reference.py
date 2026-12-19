@@ -211,3 +211,142 @@ def test_auto_reference_from_quiet_video_and_live_process_end_to_end(tmp_path: P
     assert result.analytics is not None
     assert result.analytics.tables[0].incidents_opened == 1
     assert result.analytics.tables[0].incidents_resolved == 1
+
+
+def test_disable_dirty_detection_config_and_runtime_override() -> None:
+    from delever_vision.events import TableState
+    from delever_vision.state_machine import TableStateMachine
+
+    # 1. Config-disabled dirty detection: departure with items transitions directly to clear
+    cfg_off = StateMachineConfig(
+        enable_dirty_detection=False,
+        occupied_enter_ms=2000,
+        absence_grace_ms=3000,
+        vote_window_size=2,
+        seated_enter_votes=2,
+        seated_exit_votes=0,
+        items_enter_votes=2,
+        items_exit_votes=0,
+    )
+    sm_off = TableStateMachine("r1", "cam1", "T06", config=cfg_off, initial_state=TableState.OCCUPIED)
+    for sec in range(1, 10):
+        sm_off.update(
+            TableObservation(
+                ts_ms=sec * 1000,
+                frame_ok=True,
+                confidence=0.95,
+                seated_person_present=False,
+                items_present=True,
+            )
+        )
+    assert sm_off.state == TableState.CLEAR
+    assert not any(e.state == TableState.DIRTY for e in sm_off.events)
+    assert not any(e.type == "cleaning_opened" for e in sm_off.events)
+
+    # 2. Runtime system override: active dirty incident cleanly resolves and disables future dirty
+    cfg_on = StateMachineConfig(
+        enable_dirty_detection=True,
+        occupied_enter_ms=2000,
+        absence_grace_ms=3000,
+        cleaning_alert_delay_ms=5000,
+        vote_window_size=2,
+        seated_enter_votes=2,
+        seated_exit_votes=0,
+        items_enter_votes=2,
+        items_exit_votes=0,
+    )
+    sm_on = TableStateMachine("r1", "cam1", "T05", config=cfg_on, initial_state=TableState.OCCUPIED)
+    for sec in range(1, 9):
+        sm_on.update(
+            TableObservation(
+                ts_ms=sec * 1000,
+                frame_ok=True,
+                confidence=0.90,
+                seated_person_present=False,
+                items_present=True,
+            )
+        )
+    assert sm_on.state == TableState.DIRTY
+    assert sm_on.open_incident is not None
+
+    emitted = sm_on.disable_dirty_status(10_000)
+    assert any(e.type == "cleaning_resolved" for e in emitted)
+    assert sm_on.state == TableState.CLEAR
+    assert sm_on.open_incident is None
+    assert sm_on.cfg.enable_dirty_detection is False
+
+
+def test_clear_to_dirty_strict_guard_and_post_clear_cooldown() -> None:
+    from delever_vision.events import TableState
+    from delever_vision.state_machine import TableStateMachine
+
+    cfg = StateMachineConfig(
+        clear_to_dirty_confirm_ms=10_000,
+        clear_to_dirty_min_confidence=0.70,
+        clear_confirm_ms=4_000,
+        post_clear_cooldown_ms=15_000,
+        vote_window_size=2,
+        items_enter_votes=2,
+        items_exit_votes=0,
+    )
+    sm = TableStateMachine("r2", "cam1", "T05", config=cfg, initial_state=TableState.CLEAR)
+
+    # Low-confidence (0.60 < 0.70) items on an empty table must NOT flip CLEAR -> DIRTY
+    for sec in range(1, 16):
+        sm.update(TableObservation(ts_ms=sec * 1000, confidence=0.60, items_present=True))
+    assert sm.state == TableState.CLEAR
+
+    # High-confidence (0.85) sustained for 10s DOES flip CLEAR -> DIRTY
+    for sec in range(16, 30):
+        sm.update(TableObservation(ts_ms=sec * 1000, confidence=0.85, items_present=True))
+    assert sm.state == TableState.DIRTY
+
+    # Continuous watching: cleared surface for 4s automatically resolves DIRTY -> CLEAR
+    for sec in range(30, 38):
+        sm.update(TableObservation(ts_ms=sec * 1000, confidence=0.90, items_present=False))
+    assert sm.state == TableState.CLEAR
+
+    # Immediate post-clear flicker during 15s cooldown must NOT bounce back to DIRTY
+    for sec in range(38, 49):
+        sm.update(TableObservation(ts_ms=sec * 1000, confidence=0.90, items_present=True))
+    assert sm.state == TableState.CLEAR
+
+
+def test_clean_reference_gate_suppresses_permanent_fixture_false_positives() -> None:
+    from delever_vision.detector import COCO_DISH_CLASSES, CocoYoloTableDetector, Detection
+    from delever_vision.tabletop_change import TabletopChangeScorer
+
+    # Build a synthetic clean wooden tabletop with a permanent napkin caddy
+    clean_frame = np.full((240, 320, 3), (50, 55, 60), dtype=np.uint8)
+    clean_frame[72:168, 80:240] = (95, 130, 165)
+    cv2.rectangle(clean_frame, (205, 95), (225, 125), (170, 140, 195), -1)  # permanent pink caddy
+
+    outline = [(0.25, 0.30), (0.75, 0.30), (0.75, 0.70), (0.25, 0.70)]
+    table = TableConfig(table_id="T05", zone="window", seat_count=2, table_outline=outline)
+
+    scorer = TabletopChangeScorer(change_threshold=0.34)
+    scorer.register_reference_frame("T05", clean_frame, outline)
+
+    # Create detector instance without loading weights (test _observe_table directly)
+    det = CocoYoloTableDetector.__new__(CocoYoloTableDetector)
+    det.change_scorer = scorer
+    det.reference_gate_min_change = 0.16
+    det._tableware_model = None
+    det.tableware_conf = 0.45
+    det.tableware_imgsz = 320
+    det.device = None
+
+    # Bogus COCO "cup" detected on the unchanged permanent caddy -> suppressed by clean reference gate!
+    fake_caddy_dish = [
+        Detection(label="cup", class_id=next(iter(COCO_DISH_CLASSES)), confidence=0.65, box_norm=(0.64, 0.40, 0.70, 0.52))
+    ]
+    obs_clean = det._observe_table(table, 1000, people=[], dishes=fake_caddy_dish, frame_quality=1.0, frame=clean_frame)
+    assert obs_clean.items_present is False
+
+    # Now place a real white plate + dark mug on the tabletop -> detected with high confidence!
+    dirty_frame = clean_frame.copy()
+    cv2.circle(dirty_frame, (140, 120), 22, (245, 245, 245), -1)
+    cv2.circle(dirty_frame, (185, 130), 12, (20, 20, 25), -1)
+    obs_dirty = det._observe_table(table, 2000, people=[], dishes=fake_caddy_dish, frame_quality=1.0, frame=dirty_frame)
+    assert obs_dirty.items_present is True
+    assert obs_dirty.confidence >= 0.60

@@ -107,8 +107,9 @@ class CocoYoloTableDetector(BaseTableDetector):
         device: str | None = None,
         change_scorer: TabletopChangeScorer | None = None,
         tableware_weights: str | Path | None = None,
-        tableware_conf: float = 0.35,
+        tableware_conf: float = 0.45,
         tableware_imgsz: int = 320,
+        reference_gate_min_change: float = 0.16,
     ) -> None:
         from ultralytics import YOLO
 
@@ -120,6 +121,7 @@ class CocoYoloTableDetector(BaseTableDetector):
         self.imgsz = imgsz
         self.device = device
         self.change_scorer = change_scorer
+        self.reference_gate_min_change = reference_gate_min_change
         self._target_classes = sorted({COCO_PERSON_CLASS, *COCO_DISH_CLASSES})
         self.tableware_conf = tableware_conf
         self.tableware_imgsz = tableware_imgsz
@@ -284,45 +286,53 @@ class CocoYoloTableDetector(BaseTableDetector):
                 dish_confs.append(d.confidence)
 
         seated_present = len(seated_confs) > 0
-        items_present = len(dish_confs) > 0
-
-        # Fixed-camera lighting-invariant tabletop change fallback catches dishes/glasses/bags
-        # missed by zero-shot COCO (e.g. transparent glassware or distant trays)
+        items_present = False
         change_conf: float | None = None
-        if (
-            not seated_present
-            and not items_present
-            and frame is not None
-            and self.change_scorer is not None
-            and self.change_scorer.has_reference(table.table_id)
-        ):
-            chg = self.change_scorer.score_frame(table.table_id, frame, table.table_outline)
-            if chg.items_detected:
-                items_present = True
-                change_conf = min(0.95, max(0.55, chg.score))
 
-        # Optional open-vocabulary tableware detector on the tight tabletop crop
-        if (
-            not seated_present
-            and not items_present
-            and frame is not None
-            and self._tableware_model is not None
-        ):
-            tight_crop = crop_normalized_box(frame, table_box, context_pad=0.05)
-            if tight_crop.size > 0:
-                tw_res = self._tableware_model.predict(
-                    tight_crop,
-                    conf=self.tableware_conf,
-                    imgsz=self.tableware_imgsz,
-                    device=self.device,
-                    verbose=False,
-                )
-                if tw_res and tw_res[0].boxes is not None and len(tw_res[0].boxes) > 0:
-                    tw_confs = tw_res[0].boxes.conf.cpu().numpy()
-                    max_tw = float(np.max(tw_confs))
-                    if max_tw >= self.tableware_conf:
-                        items_present = True
-                        change_conf = max(change_conf or 0.0, min(0.95, max_tw))
+        # Only evaluate tabletop cleanliness when table is unoccupied & dirty monitoring is enabled
+        if not seated_present and getattr(table, "monitor_dirty", True):
+            has_ref = (
+                frame is not None
+                and self.change_scorer is not None
+                and self.change_scorer.has_reference(table.table_id)
+            )
+            ref_score: float | None = None
+            ref_changed_strongly = False
+            if has_ref and frame is not None and self.change_scorer is not None:
+                chg = self.change_scorer.score_frame(table.table_id, frame, table.table_outline)
+                ref_score = chg.score
+                ref_changed_strongly = chg.items_detected
+
+            # Clean-reference gating: if the tabletop matches its clean reference
+            # (score < reference_gate_min_change), suppress permanent-fixture false positives
+            # (e.g. napkin caddies, salt shakers, condiment baskets).
+            surface_matches_clean_ref = (
+                ref_score is not None and ref_score < self.reference_gate_min_change
+            )
+
+            if ref_changed_strongly and ref_score is not None:
+                items_present = True
+                change_conf = min(0.95, max(0.60, ref_score + 0.25))
+            elif not surface_matches_clean_ref:
+                if dish_confs:
+                    items_present = True
+                    change_conf = float(np.mean(dish_confs))
+                elif frame is not None and self._tableware_model is not None:
+                    tight_crop = crop_normalized_box(frame, table_box, context_pad=0.05)
+                    if tight_crop.size > 0:
+                        tw_res = self._tableware_model.predict(
+                            tight_crop,
+                            conf=self.tableware_conf,
+                            imgsz=self.tableware_imgsz,
+                            device=self.device,
+                            verbose=False,
+                        )
+                        if tw_res and tw_res[0].boxes is not None and len(tw_res[0].boxes) > 0:
+                            tw_confs = tw_res[0].boxes.conf.cpu().numpy()
+                            max_tw = float(np.max(tw_confs))
+                            if max_tw >= self.tableware_conf:
+                                items_present = True
+                                change_conf = min(0.95, max_tw)
 
         if seated_present:
             # A seated guest leaning slightly over their own table is normal, not camera occlusion
@@ -330,7 +340,7 @@ class CocoYoloTableDetector(BaseTableDetector):
             conf = float(np.mean(seated_confs)) * frame_quality
         elif items_present:
             effective_occlusion = max_tabletop_occlusion
-            base_conf = float(np.mean(dish_confs)) if dish_confs else (change_conf or 0.70)
+            base_conf = change_conf if change_conf is not None else (float(np.mean(dish_confs)) if dish_confs else 0.70)
             conf = base_conf * frame_quality
         else:
             effective_occlusion = max_tabletop_occlusion
