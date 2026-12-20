@@ -11,3 +11,4 @@ Thumbs.db
 
 # Derived café analytics uploaded with a deployment, never committed (see visitors_monitoring/deploy/README.md)
 visitors_monitoring/deploy/cafe-data/
+visitors_monitoring/deploy/media/

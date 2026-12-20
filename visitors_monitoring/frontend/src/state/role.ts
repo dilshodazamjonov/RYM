@@ -47,16 +47,14 @@ export function effectiveRole(stored: Role | null, view: View): Role {
 
 export const ROLE_LABEL: Record<Role, string> = { staff: 'Staff', manager: 'Manager' }
 
-/** Navigation per role (Replay only when enabled). Manager: Overview, Floor analytics, Replay. */
+/** Navigation per role. Staff: Floor tasks. Manager: Overview and Floor analytics (Replay is not a workspace). */
 export function roleNav(role: Role): { view: View; label: string }[] {
-  const main: { view: View; label: string }[] =
-    role === 'staff'
-      ? [{ view: 'staff', label: 'Floor tasks' }]
-      : [
-          { view: 'manager', label: 'Overview' },
-          { view: 'floor', label: 'Floor analytics' },
-        ]
-  return RESTAURANT.features.replay ? [...main, { view: 'replay', label: 'Replay' }] : main
+  return role === 'staff'
+    ? [{ view: 'staff', label: 'Floor tasks' }]
+    : [
+        { view: 'manager', label: 'Overview' },
+        { view: 'floor', label: 'Floor analytics' },
+      ]
 }
 
 /** The home URL of a role: the first configured run the API has, else the offline view. */

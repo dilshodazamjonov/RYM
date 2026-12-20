@@ -202,7 +202,10 @@ export interface CafeMapProps {
   /** Recordings exist for this run but not on this machine. */
   cameraMissing: boolean
   atMs: number
+  /** Play the recording in the Camera view from this instant (run time); the map's figures do not move. */
   onWatch?: (atMs: number) => void
+  /** Set while the Camera view plays the recording (from this run time). */
+  watchFromMs?: number | null
   compact?: boolean
   /** Counter visit events at the map's instant (same figure as the "Counter visits" card). */
   counterVisits?: number | null
@@ -214,7 +217,9 @@ export interface CafeMapProps {
  * cell per API cell, with the approximate layout as thin outlines above it.
  * Visits by area: the same outlines with each area's recorded visits as a label and a ranked
  * list; no fills, so an area total never looks like a floor position.
- * Camera: the verified recording. The neutral counter block hides the staff side.
+ * Camera: the verified recording. A paused frame at the map's instant when it falls inside the
+ * recording; "Watch recording" plays it in place (native controls, fullscreen), run time shown
+ * with the recording's offset. The neutral counter block hides the staff side.
  */
 export function CafeMap(props: CafeMapProps) {
   const { layout, heat, heatUnavailable, layer: wanted, onLayer, focus, onFocus, camera, cameraMissing, atMs, onWatch, compact } = props
@@ -229,7 +234,9 @@ export function CafeMap(props: CafeMapProps) {
   }
   const layer: MapLayer = wanted === 'camera' && !camera && !cameraMissing ? DEFAULT_MAP_LAYER : wanted
   const inClip = camera ? atMs >= camera.coverage[0] && atMs < camera.coverage[1] : false
-  const onCamera = layer === 'camera' && inClip
+  const watchFromMs = props.watchFromMs ?? null
+  const watching = layer === 'camera' && camera !== null && watchFromMs !== null
+  const onCamera = layer === 'camera' && (inClip || watching)
   const counterVisits = props.counterVisits ?? null
   const rows = useMemo(() => (j ? zoneRows(j, h, layout !== null, counterVisits) : []), [j, h, layout, counterVisits])
   const areas = layout ? trafficAreas(layout) : []
@@ -293,8 +300,14 @@ export function CafeMap(props: CafeMapProps) {
           style={{ aspectRatio: `${W} / ${H}` }}
           data-testid="map-frame"
         >
-          {onCamera && camera && <CameraFrame media={camera} atMs={atMs} />}
-          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" className="absolute inset-0 size-full" role="img" aria-label={mapLabel(props, layer, rows)}>
+          {onCamera && camera && (watching ? <CameraPlayer media={camera} fromMs={watchFromMs} /> : <CameraFrame media={camera} atMs={atMs} />)}
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="xMidYMid meet"
+            className={cn('absolute inset-0 size-full', watching && 'pointer-events-none')}
+            role="img"
+            aria-label={mapLabel(props, layer, rows)}
+          >
             {showTime && grid && <HeatCells grid={grid} total={h.total_person_seconds} />}
             {layout && !onCamera && <Counter layout={layout} focus={focus} />}
             {layout && (
@@ -405,20 +418,28 @@ export function CafeMap(props: CafeMapProps) {
                 {camera ? (
                   <>
                     <p>
-                      Camera footage covers {clockLabel(camera.coverage[0])}–{clockLabel(camera.coverage[1])} only; this view is at {clockLabel(atMs)}.
+                      The recording covers {clockLabel(camera.coverage[0])}–{clockLabel(camera.coverage[1])} of this camera; this view is at {clockLabel(atMs)}.
                     </p>
                     {onWatch && (
-                      <Button size="sm" onClick={() => onWatch(camera.coverage[0])}>
+                      <Button size="sm" onClick={() => onWatch(camera.coverage[0])} data-testid="watch-recording">
                         <Film data-icon="inline-start" />
-                        Go to {clockLabel(camera.coverage[0])}
+                        Watch recording
                       </Button>
                     )}
                   </>
                 ) : (
-                  <p>The café recording is not on this machine.</p>
+                  <p>The café recording is not available here.</p>
                 )}
               </div>
             </Overlay>
+          )}
+          {layer === 'camera' && onCamera && !watching && camera && onWatch && (
+            <div className="absolute right-3 bottom-3">
+              <Button size="sm" className="shadow-sm" onClick={() => onWatch(atMs)} data-testid="watch-recording">
+                <Film data-icon="inline-start" />
+                Watch from {clockLabel(atMs)}
+              </Button>
+            </div>
           )}
         </div>
       </div>
@@ -583,6 +604,43 @@ function CameraFrame({ media, atMs }: { media: MediaEntry; atMs: number }) {
       data-testid="map-camera"
       data-offset={media.offsetMs}
     />
+  )
+}
+
+/** The recording playing in place (it never moves the map's figures). Run time = offset + video time. */
+function CameraPlayer({ media, fromMs }: { media: MediaEntry; fromMs: number }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const [runMs, setRunMs] = useState(fromMs)
+  useEffect(() => {
+    const v = ref.current
+    if (!v) return
+    const start = () => {
+      v.currentTime = Math.max(0, Math.min((fromMs - media.offsetMs) / 1000, (v.duration || media.durationMs / 1000) - 0.05))
+      void v.play().catch(() => {})
+    }
+    if (v.readyState >= 1) start()
+    else v.addEventListener('loadedmetadata', start, { once: true })
+    return () => v.removeEventListener('loadedmetadata', start)
+  }, [fromMs, media])
+  return (
+    <>
+      <video
+        ref={ref}
+        src={`/local-media/${media.file}`}
+        controls
+        muted
+        playsInline
+        preload="auto"
+        onTimeUpdate={(e) => setRunMs(media.offsetMs + e.currentTarget.currentTime * 1000)}
+        className="absolute inset-0 size-full bg-black object-fill"
+        aria-label={`Café camera recording, ${clockLabel(media.coverage[0])}–${clockLabel(media.coverage[1])}`}
+        data-testid="map-camera-player"
+        data-offset={media.offsetMs}
+      />
+      <span className="tnum pointer-events-none absolute top-2 right-2 rounded-md bg-black/65 px-2 py-0.5 text-xs font-semibold text-white" data-testid="camera-run-time">
+        {clockLabel(runMs)}
+      </span>
+    </>
   )
 }
 

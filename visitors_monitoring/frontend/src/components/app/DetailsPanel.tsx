@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { catalogEntry, type MediaEntry } from '@/data/api/catalog'
 import { useMediaAvailability } from '@/data/api/useMediaAvailability'
 import { clockLabel } from '@/domain/format'
-import { requestFootage, useDetailsNotes } from '@/state/presentation'
+import { useDetailsNotes } from '@/state/presentation'
 import { useSession } from '@/state/session'
 import { ApiBar, Diagnostics } from './DataState'
 import { SharedSessionBar } from './SharedSessionBar'
@@ -21,12 +21,13 @@ const NO_MEDIA: MediaEntry[] = []
 
 /** Every verified recording of the run, including the older renders the presentation avoids. */
 function Recordings({ media }: { media: MediaEntry[] }) {
-  const { clock } = useSession()
-  const { present, checking } = useMediaAvailability(media)
-  const open = (m: MediaEntry) => {
-    if (clock.atMs < m.coverage[0] || clock.atMs >= m.coverage[1]) clock.seek(m.coverage[0])
-    requestFootage(m.file)
-    window.location.hash = '#/replay'
+  const { present, offered, checking } = useMediaAvailability(media)
+  // Replay is no longer a workspace: the default recording opens in Floor analytics, Camera view.
+  const open = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('layer', 'camera')
+    url.hash = '#/floor'
+    window.location.assign(url)
   }
   return (
     <section aria-labelledby="d-media" className="flex flex-col gap-2" data-testid="details-recordings">
@@ -49,13 +50,15 @@ function Recordings({ media }: { media: MediaEntry[] }) {
                 Warning: {m.overlayNote}
               </span>
             )}
-            {checking ? null : present.has(m.file) ? (
-              <Button size="sm" variant="outline" className="self-start" onClick={() => open(m)}>
+            {checking ? null : m.primary && offered.includes(m) ? (
+              <Button size="sm" variant="outline" className="self-start" onClick={open}>
                 <Film data-icon="inline-start" />
-                Open in Replay
+                Open in Floor analytics
               </Button>
+            ) : present.has(m.file) ? (
+              <span className="text-muted-foreground">Available; not the default recording.</span>
             ) : (
-              <span className="text-muted-foreground">Not on this machine.</span>
+              <span className="text-muted-foreground">Not available here.</span>
             )}
           </li>
         ))}

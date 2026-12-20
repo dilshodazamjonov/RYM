@@ -236,3 +236,15 @@
 .scene-stroke {
   transition: stroke 200ms ease;
 }
+
+/* Landing page diagram: a slow dash flowing along the connectors (static with reduced motion). */
+@keyframes rym-flow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rym-flow {
+    animation: rym-flow 1.4s linear infinite;
+  }
+}

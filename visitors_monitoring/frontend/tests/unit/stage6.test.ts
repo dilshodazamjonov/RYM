@@ -66,6 +66,7 @@ describe('café run catalog and empty intervals', () => {
     expect(d.media?.map((m) => [m.file, m.offsetMs, m.durationMs])).toEqual([
       ['full_main_D_selected.mp4', 0, 300033],
       ['rym_cafe_G421_D_172-230s_boxes.mp4', 172000, 58000],
+      ['rym_cafe_G421_D_172-230s_boxes_web.mp4', 172000, 58000],
       ['demo_main_D_172-230s.mp4', 172000, 57933],
     ])
     // Box clip: 1 740 frames at 30 fps; video 10 s = run 182 s; entries at clip 5.0 s and 38.7 s.
@@ -73,8 +74,11 @@ describe('café run catalog and empty intervals', () => {
     expect(clip.coverage).toEqual([172000, 230000])
     expect(10000 + clip.offsetMs).toBe(182000)
     expect([177000, 210700].map((t) => t - clip.offsetMs)).toEqual([5000, 38700])
+    // The public web copy has the same timing and is offered only when the original is absent.
+    const web = d.media![2]!
+    expect([web.offsetMs, web.coverage, web.fallbackFor, web.primary]).toEqual([clip.offsetMs, clip.coverage, clip.file, true])
     // The old excerpt is offered only when the box clip is absent.
-    expect(d.media![2]!.fallbackFor).toBe(clip.file)
+    expect(d.media![3]!.fallbackFor).toBe(clip.file)
     // Calibration runs carry no D media.
     expect(catalogEntry('ve3_g421_cal_final_full')?.media).toBeUndefined()
     // Stage 7 adds one SYNTHETIC table run for cleaning-workflow regression checks; Stage 8B adds two
@@ -115,6 +119,12 @@ describe('local recordings and synthetic data', () => {
     const r = splitMedia(d, new Set(['full_main_D_selected.mp4', 'demo_main_D_172-230s.mp4']))
     expect(files(r.offered)).toEqual(['full_main_D_selected.mp4', 'demo_main_D_172-230s.mp4'])
     expect(files(r.missing)).toEqual(['rym_cafe_G421_D_172-230s_boxes.mp4'])
+  })
+
+  it('public site: only the web copy is served, and it is the default recording', () => {
+    const r = splitMedia(d, new Set(['rym_cafe_G421_D_172-230s_boxes_web.mp4']))
+    expect(files(r.offered)).toEqual(['rym_cafe_G421_D_172-230s_boxes_web.mp4'])
+    expect(r.offered.find((m) => m.primary)?.offsetMs).toBe(172000)
   })
 
   it('reports every recording missing on a clean clone', () => {

@@ -60,6 +60,8 @@ export interface RunCatalogEntry {
 }
 
 const BOX_CLIP = 'rym_cafe_G421_D_172-230s_boxes.mp4'
+/** Web copy of BOX_CLIP for the public site (same 1 740 frames and timing, 1280×714 H.264). */
+export const BOX_CLIP_WEB = 'rym_cafe_G421_D_172-230s_boxes_web.mp4'
 
 const D_OVERLAY_NOTE =
   "Burned-in counters come from the offline renderer: they show crossings when decided and count counter sessions differently. RYM's panels use the API."
@@ -116,6 +118,21 @@ export const RUN_CATALOG: RunCatalogEntry[] = [
           'RYM 6A box replay (style A) of run D: source frames 5160–6899 of 2018-03-07.17-20-00.17-25-00.school.G421.r13.avi, 1 740 frames at 30 fps, frame k = run 172 000 + k·1000/30 ms. SHA-256 2af3f548…a29, checked by the media route.',
         overlayNote:
           'Boxes mark people the tracker followed (drawn up to 67 ms late). No counters are drawn; the figures beside the video come from the live data.',
+        primary: true,
+      },
+      {
+        file: BOX_CLIP_WEB,
+        label: 'Café excerpt 2:52–3:50 with tracker boxes (web copy)',
+        offsetMs: 172000,
+        width: 1280,
+        height: 714,
+        durationMs: 58000,
+        coverage: [172000, 230000],
+        evidence:
+          'H.264 re-encode of the RYM 6A box replay (SHA-256 2af3f548…a29) for web delivery: scaled to 1280×714, all 1 740 frames kept at 30 fps from 0 ms, so frame k = run 172 000 + k·1000/30 ms as in the original.',
+        overlayNote:
+          'Boxes mark people the tracker followed (drawn up to 67 ms late). No counters are drawn; the figures beside the video come from the live data.',
+        fallbackFor: BOX_CLIP,
         primary: true,
       },
       {

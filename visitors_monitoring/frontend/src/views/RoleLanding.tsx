@@ -1,6 +1,6 @@
 /**
- * Stage 8F landing: the restaurant, RYM and two roles. Purely a frontend choice, remembered in
- * this browser; no sign-in.
+ * Workspace choice (after the product page's "Try it out"): RYM and two roles. Purely a frontend
+ * choice, remembered in this browser; no sign-in.
  */
 import { useState } from 'react'
 import { BarChart3, ChevronRight, ListChecks } from 'lucide-react'
@@ -32,14 +32,14 @@ export function RoleLanding() {
     window.location.assign(await roleHome(role))
   }
   return (
-    <main className="grid min-h-dvh place-items-center bg-background px-4 py-10" data-testid="role-landing">
+    <main className="grid min-h-dvh place-items-center bg-background px-4 py-10 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300" data-testid="role-landing">
       <div className="flex w-full max-w-[720px] flex-col gap-8">
         <div className="flex flex-col items-center gap-3 text-center">
-          <RestaurantMark />
-          <h1 className="text-[34px] leading-tight font-bold tracking-[-0.04em] sm:text-[40px]" data-testid="restaurant-name">
+          {RESTAURANT.logoUrl && <img src={RESTAURANT.logoUrl} alt="" className="size-10 rounded-md object-contain" data-testid="restaurant-logo" />}
+          <h1 className="text-[44px] leading-none font-black tracking-[-0.06em] sm:text-[52px]" data-testid="restaurant-name" translate="no">
             {RESTAURANT.name}
           </h1>
-          <p className="text-[16px] text-muted-foreground">Choose how you work today.</p>
+          <p className="text-[17px] text-muted-foreground">Choose your workspace.</p>
         </div>
         <ul className="grid gap-4 sm:grid-cols-2">
           {enabled.map(({ role, title, text, icon: Icon }) => (

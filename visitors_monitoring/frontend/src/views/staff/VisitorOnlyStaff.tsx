@@ -1,6 +1,6 @@
 /**
  * Floor tasks on a recording without table monitoring (Stage 8F): an operational 40/60 layout
- * straight away. Left, the task panel (no open requests) with "Start shift replay"; right, the
+ * straight away. Left, the task panel (no open requests) with "Start shift"; right, the
  * dining-hall floor plan.
  */
 import { Button } from '@/components/ui/button'
@@ -22,7 +22,7 @@ export function VisitorOnlyStaff() {
         {RESTAURANT.features.shiftReplay && (
           <Button size="lg" variant="outline" className="self-start" onClick={demo.start} disabled={starting} data-testid="start-cleaning-demo">
             {starting && <Spinner data-icon="inline-start" />}
-            {starting ? 'Starting…' : 'Start shift replay'}
+            {starting ? 'Starting…' : 'Start shift'}
           </Button>
         )}
         {demo.error && <DemoErrorBox error={demo.error} onRetry={demo.start} />}

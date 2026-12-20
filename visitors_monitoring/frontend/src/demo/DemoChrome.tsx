@@ -22,7 +22,7 @@ export function DemoBar({ view }: { view: View }) {
     <div className="border-b bg-sample-soft/70" data-testid="demo-bar">
       <div className="mx-auto flex max-w-[1720px] flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 sm:px-6 lg:px-8">
         <Badge variant="sample" data-testid="demo-badge">
-          Shift replay
+          Simulated shift
         </Badge>
         <span className="flex-1" />
         <Button size="sm" variant="outline" className="ml-auto bg-card" onClick={demo.leave} data-testid="demo-back">
@@ -48,12 +48,12 @@ export function DemoEntry() {
     <div className="border-b bg-card" data-testid="demo-entry">
       <div className="mx-auto flex max-w-[1720px] flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 sm:px-6 lg:px-8">
         <p className="min-w-0 flex-1 text-[13px] text-muted-foreground sm:text-sm">
-          <span className="font-semibold text-foreground">Shift replay</span> · follow one scripted cleaning request in the dining hall, shared
+          <span className="font-semibold text-foreground">Simulated shift</span> · follow one scripted cleaning request in the dining hall, shared
           with every screen that joins.
         </p>
         <Button size="sm" variant="outline" onClick={demo.start} disabled={starting} data-testid="start-cleaning-demo-offline">
           {starting && <Spinner data-icon="inline-start" />}
-          {starting ? 'Starting…' : 'Start shift replay'}
+          {starting ? 'Starting…' : 'Start shift'}
         </Button>
       </div>
       {demo.error && (

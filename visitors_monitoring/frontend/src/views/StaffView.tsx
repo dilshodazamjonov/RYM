@@ -1,5 +1,9 @@
 import { IllustrativeNotice } from '@/components/app/IllustrativeNotice'
 import { ScanEye } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
+import { RESTAURANT } from '@/config/restaurant'
+import { DemoErrorBox } from '@/demo/DemoChrome'
 import { DataGate } from '@/components/app/DataState'
 import { Legend, StatusFloor } from '@/components/app/FloorPanel'
 import { ReplayStrip } from '@/components/app/ReplayTransport'
@@ -34,6 +38,7 @@ export function StaffView() {
   const demo = useCleaningDemo()
   if (demo.active) return <CleaningDemoView />
   const visitorOnly = sourceKind === 'api' && run !== null && run.tables.length === 0
+  const starting = demo.phase === 'starting' || demo.phase === 'switching'
   return (
     <main className="mx-auto flex w-full max-w-[1720px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -41,9 +46,21 @@ export function StaffView() {
           <h1 className="text-[30px] leading-tight font-bold tracking-[-0.04em] text-balance sm:text-[34px]">Floor tasks</h1>
           {!visitorOnly && <Subtitle />}
         </div>
-        {!visitorOnly && <ScopeLine view="staff" />}
+        {!visitorOnly && (
+          <div className="flex flex-wrap items-center gap-3">
+            <ScopeLine view="staff" />
+            {/* Recorded table runs have no playback controls here: the simulated shift is the way in. */}
+            {sourceKind === 'api' && RESTAURANT.features.shiftReplay && (
+              <Button size="sm" variant="outline" onClick={demo.start} disabled={starting} data-testid="start-cleaning-demo">
+                {starting && <Spinner data-icon="inline-start" />}
+                {starting ? 'Starting…' : 'Start shift'}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
-      {!visitorOnly && <ReplayStrip />}
+      {!visitorOnly && sourceKind !== 'api' && <ReplayStrip />}
+      {!visitorOnly && demo.error && <DemoErrorBox error={demo.error} onRetry={demo.start} />}
       <IllustrativeNotice runId={run?.runId} />
       <DataGate>
         {visitorOnly ? (

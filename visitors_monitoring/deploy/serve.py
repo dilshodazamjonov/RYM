@@ -6,10 +6,13 @@ One process serves both halves of the product on one HTTPS origin:
 
 * `/api/v1/...`, `/health`, `/ready` - the unchanged FastAPI application
   (`delever_visitors.api.app.create_app`), configured from the environment.
+* `/local-media/<file>` - only the approved, derived video excerpts and posters
+  in `deploy/media/` (git-ignored, uploaded with the deployment; see
+  make-upload-dir.sh). Range requests are supported. Without that folder the
+  route answers 404 and the UI shows the recordings as unavailable.
 * everything else - the production React build (`frontend/dist`). The app uses
   hash routes (`/#/staff`), so no client-side route fallback is needed. Paths
-  that are not files answer 404, including `/local-media/...`: recordings are
-  never deployed, and the UI then shows them as unavailable.
+  that are not files answer 404.
 
 There are no accounts (hackathon scope). The public API is therefore narrowed
 to what the browser uses: reads, plus the two shared-staff writes (open a
@@ -33,6 +36,7 @@ from delever_visitors.core.settings import load_settings
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DIST_DIR = Path(os.environ.get("RYM_FRONTEND_DIST", PROJECT_DIR / "frontend" / "dist"))
+MEDIA_DIR = Path(os.environ.get("RYM_PUBLIC_MEDIA", PROJECT_DIR / "deploy" / "media"))
 
 # Writes the frontend performs (see frontend/src/data/api/staff.ts and DemoProvider).
 _PUBLIC_WRITES = (
@@ -67,6 +71,8 @@ class PublicSurface:
         cache = None
         if path.startswith("/assets/"):
             cache = b"public, max-age=31536000, immutable"  # content-hashed file names
+        elif path.startswith("/local-media/"):
+            cache = b"public, max-age=604800"  # fixed excerpts; a new excerpt gets a new name
         elif not path.startswith("/api/"):
             cache = b"no-cache"
 
@@ -102,6 +108,8 @@ def build() -> ASGIApp:
     api = create_app(load_settings())  # environment only; no .env file in production
     if not (DIST_DIR / "index.html").is_file():
         raise RuntimeError(f"frontend build not found at {DIST_DIR}")
+    if MEDIA_DIR.is_dir():
+        api.mount("/local-media", StaticFiles(directory=MEDIA_DIR), name="media")
     # Mounted last, so every API route above takes precedence.
     api.mount("/", StaticFiles(directory=DIST_DIR, html=True), name="frontend")
     return PublicSurface(api)

@@ -23,13 +23,6 @@ async function openDetails(page: Page) {
   await expect(page.getByTestId('details-panel')).toBeVisible()
 }
 
-/** Seek on the replay page with the 5 s keyboard shortcut (focus on the page body). */
-async function seekReplay(page: Page, seconds: number) {
-  await page.locator('h1').click()
-  await page.keyboard.press('Home')
-  for (let i = 0; i < seconds / 5; i += 1) await page.keyboard.press('ArrowRight')
-}
-
 async function seekTo(page: Page, seconds: number) {
   const slider = page.getByRole('slider', { name: 'Replay position' }).first()
   await slider.focus()
@@ -38,16 +31,15 @@ async function seekTo(page: Page, seconds: number) {
   await expect(slider).toHaveAttribute('aria-valuenow', String(seconds * 1000))
 }
 
-test.describe('replay (synthetic sample)', () => {
+// Replay is no longer a separate workspace (final presentation). The replay engine still drives
+// the offline samples, whose Floor tasks and Overview keep the playback strip: tested there.
+test.describe('replay engine (synthetic sample, Floor tasks)', () => {
   test('opens T04 at 35 s, resolves at 50 s, and seeking back undoes actions', async ({ page }) => {
-    await page.goto('/?autoplay=0#/replay')
-    await expect(page.getByText('Illustration, not camera footage')).toBeVisible()
+    await page.goto('/?autoplay=0#/staff')
     await seekTo(page, 34)
     await expect(page.getByTestId('task-T04')).toHaveCount(0)
-    await expect(page.getByTestId('scene-status')).toContainText('Vacant')
     await page.keyboard.press('ArrowRight')
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'open')
-    await expect(page.getByTestId('scene-status')).toContainText('Needs cleaning · 00:00 since alert')
 
     // Acknowledge at 40 s (keyboard only), then seek back before the action.
     await seekTo(page, 40)
@@ -57,7 +49,6 @@ test.describe('replay (synthetic sample)', () => {
     await take.focus()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'acknowledged')
-    await expect(page.getByTestId('scene-status')).toContainText('In progress')
     await seekTo(page, 39)
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'open')
     await seekTo(page, 45)
@@ -67,18 +58,16 @@ test.describe('replay (synthetic sample)', () => {
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'open')
     await seekTo(page, 50)
     await expect(page.getByTestId('task-T04')).toHaveCount(0)
-    await expect(page.getByTestId('scene-status')).toContainText('Clear · confirmed by camera')
-    await expect(page.getByTestId('scene')).toHaveAttribute('data-state', 'clear')
   })
 
-  test('switching the left panel keeps the run time; pause freezes it', async ({ page }) => {
-    await page.goto('/?autoplay=0#/replay')
-    await seekReplay(page, 40)
+  test('switching Floor tasks and Overview keeps the run time; pause freezes it', async ({ page }) => {
+    await page.goto('/?autoplay=0#/staff')
+    await seekTo(page, 40)
     await expect(time(page)).toContainText('00:40')
-    await page.getByRole('radio', { name: 'Manager' }).click()
+    await page.evaluate(() => (window.location.hash = '#/manager'))
+    await expect(page.getByRole('heading', { name: 'Shift overview' })).toBeVisible()
     await expect(time(page)).toContainText('00:40')
-    await expect(page.getByLabel('Table 04 timing')).toContainText('00:05')
-    await page.getByRole('radio', { name: 'Staff queue' }).click()
+    await page.evaluate(() => (window.location.hash = '#/staff'))
     await expect(page.getByTestId('task-T04')).toBeVisible()
 
     await page.getByRole('button', { name: 'Play', exact: true }).click()
@@ -89,11 +78,11 @@ test.describe('replay (synthetic sample)', () => {
     expect(await time(page).innerText()).toBe(frozen)
   })
 
-  test('speed changes the presentation rate, restart restores a clean run', async ({ page }) => {
-    await page.goto('/?autoplay=0#/replay')
+  test('speed changes the presentation rate', async ({ page }) => {
+    await page.goto('/?autoplay=0#/staff')
     await page.getByRole('radio', { name: '10 times speed' }).click()
     // Bound the playing time by wall-clock measurements around the clicks, so a slow
-    // machine cannot make a correct 10x clock fail (the old fixed 1 s window was flaky).
+    // machine cannot make a correct 10x clock fail.
     const before = Date.now()
     await page.getByRole('button', { name: 'Play', exact: true }).click()
     const started = Date.now()
@@ -102,24 +91,26 @@ test.describe('replay (synthetic sample)', () => {
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
     const after = Date.now()
     const value = Number(await page.getByRole('slider', { name: 'Replay position' }).getAttribute('aria-valuenow'))
-    // At 10x, replay ms = 10 x playing wall ms: at least the time between the two clicks
-    // returning (minus a 200 ms render allowance), at most the whole span.
     expect(value).toBeGreaterThanOrEqual(10 * (pausing - started) - 2000)
     expect(value).toBeLessThanOrEqual(10 * (after - before) + 200)
-
-    await seekTo(page, 40)
-    await page.getByTestId('task-T04').getByRole('button', { name: 'I’ll take it' }).click()
-    await page.getByRole('button', { name: 'Restart replay' }).click()
-    await expect(time(page)).toContainText('00:00')
-    await seekTo(page, 40)
-    await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'open')
   })
 
-  test('autoplays at 5x by default and reaches the alert once', async ({ page }) => {
-    await page.goto('/#/replay')
+  test('plays at 5x by default and reaches the alert once', async ({ page }) => {
+    await page.goto('/#/staff')
     await expect(page.getByRole('radio', { name: '5 times speed' })).toHaveAttribute('data-state', 'on')
-    await expect(page.getByTestId('task-T04')).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: 'Play', exact: true }).click()
+    await expect(page.getByTestId('task-T04')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('task-T04')).toHaveCount(1)
+  })
+
+  test('an old Replay link opens the workspace instead', async ({ page }) => {
+    await page.goto('/?autoplay=0#/replay')
+    await expect(page.getByRole('heading', { name: 'Floor tasks' })).toBeVisible()
+    expect(new URL(page.url()).hash).toBe('#/staff')
+    await page.evaluate(() => window.localStorage.setItem('rym.role', 'manager'))
+    await page.goto('/?autoplay=0#/replay')
+    await expect(page.getByRole('heading', { name: 'Floor analytics' })).toBeVisible()
+    expect(new URL(page.url()).hash).toBe('#/floor')
   })
 })
 
@@ -174,14 +165,15 @@ test.describe('staff and manager', () => {
     await expect(page.getByTestId('task-T04')).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(0)
-    await page.getByRole('link', { name: 'Replay' }).click()
+    await page.evaluate(() => (window.location.hash = '#/manager'))
+    await expect(page.getByRole('heading', { name: 'Shift overview' })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
   })
 })
 
 test.describe('contract sample', () => {
   test('regression points from the supplied JSONL', async ({ page }) => {
-    await page.goto('/?source=contract&autoplay=0#/replay')
+    await page.goto('/?source=contract&autoplay=0#/staff')
     await expect(page.getByTestId('scenario')).toContainText('Table sample · Producer file')
     await seekTo(page, 75)
     await expect(page.getByTestId('task-T04')).toHaveCount(0)
@@ -243,13 +235,13 @@ test.describe('API adapter against intercepted responses (no live backend)', () 
       if (url.includes('cursor=ev1.p2')) return route.fulfill({ json: { items: events.slice(6) } })
       return route.fulfill({ json: { items: events.slice(0, 6), next_cursor: 'ev1.p2' } })
     })
-    await page.goto('/?source=api&autoplay=0#/replay')
+    // Recorded runs have no playback strip on Floor tasks: open the run at 80 s with the t link.
+    await page.goto('/?source=api&autoplay=0&t=80000#/staff')
     await expect(page.getByTestId('scenario')).toContainText('Dining hall · Scripted')
     await openDetails(page)
     await expect(page.getByText('11 events · 2 pages')).toBeVisible()
     await page.keyboard.press('Escape')
     expect(requests).toHaveLength(2)
-    await seekTo(page, 80)
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'open')
     await page.evaluate(() => (window.location.hash = '#/manager'))
     // Analytics are mocked as failing: the failure stays visible and nothing is filled in.
@@ -276,7 +268,7 @@ test.describe('API adapter against intercepted responses (no live backend)', () 
     await page.route('**/api/v1/runs/fast/events**', (route) =>
       route.fulfill({ json: { items: events.slice(0, 3).map((e) => ({ ...e, run_id: 'fast' })) } }),
     )
-    await page.goto('/?source=api&autoplay=0#/replay')
+    await page.goto('/?source=api&autoplay=0#/staff')
     await openDetails(page)
     await page.getByRole('combobox', { name: 'Run' }).click()
     await page.getByRole('option', { name: /fast/ }).click()
@@ -290,6 +282,9 @@ test.describe('API adapter against intercepted responses (no live backend)', () 
 
 test.describe('local footage (synthetic test clip generated at test time)', () => {
   test('media drives the run clock and outlines sit on the fitted video rectangle', async ({ page }, testInfo) => {
+    // "Attach footage" lived in the Replay workspace, which is no longer routed (final presentation).
+    // The footage stage stays in the code base with the replay engine; it is not reachable from the UI.
+    test.skip(true, 'Attach footage was a Replay-workspace feature; Replay is no longer a navigation target')
     const { execFileSync } = await import('node:child_process')
     const clip = testInfo.outputPath('test_pattern_1280x720.mp4')
     try {

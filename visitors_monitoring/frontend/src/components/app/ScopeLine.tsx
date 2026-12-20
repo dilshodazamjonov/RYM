@@ -46,18 +46,10 @@ export function ScopeLine({ view, className }: { view: 'manager' | 'replay' | 's
         </span>
         {problem && <span className="font-semibold text-destructive"> · {problem}</span>}
       </p>
-      {manager && isApi && (
-        inSummary ? (
-          <Button size="sm" variant="outline" onClick={() => setSummary(false)}>
-            Follow replay at {clockLabel(clock.atMs)}
-          </Button>
-        ) : (
-          !clock.playing && (
-            <Button size="sm" variant="outline" onClick={() => setSummary(true)}>
-              Show full period
-            </Button>
-          )
-        )
+      {manager && isApi && !inSummary && !clock.playing && (
+        <Button size="sm" variant="outline" onClick={() => setSummary(true)}>
+          Show full period
+        </Button>
       )}
     </div>
   )

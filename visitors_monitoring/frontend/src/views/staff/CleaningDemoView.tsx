@@ -60,7 +60,7 @@ export function CleaningDemoView() {
         <h1 className="text-[28px] leading-tight font-bold tracking-[-0.04em] sm:text-[32px]">Floor tasks</h1>
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={demo.leave} data-testid="demo-back">
           <LogOut data-icon="inline-start" />
-          End shift replay
+          End shift
         </Button>
       </div>
       <DataGate>

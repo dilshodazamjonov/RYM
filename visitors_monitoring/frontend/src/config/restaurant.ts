@@ -13,9 +13,9 @@ export interface RestaurantConfig {
     staff: boolean
     /** Manager role: overview. */
     manager: boolean
-    /** Replay view for both roles. */
+    /** Kept for configuration compatibility; Replay is no longer a navigation tab. */
     replay: boolean
-    /** "Start shift replay": the scripted cleaning workflow on the dining-hall run. */
+    /** "Start shift": the scripted cleaning workflow on the dining-hall run. */
     shiftReplay: boolean
   }
   /** Where each role starts: the first run the API has wins; otherwise the offline view opens. */
@@ -25,7 +25,7 @@ export interface RestaurantConfig {
 const env = import.meta.env as Record<string, string | undefined>
 
 export const RESTAURANT: RestaurantConfig = {
-  name: env.VITE_RESTAURANT_NAME?.trim() || 'Delever Café',
+  name: env.VITE_RESTAURANT_NAME?.trim() || 'RYM',
   logoUrl: env.VITE_RESTAURANT_LOGO?.trim() || null,
   features: { staff: true, manager: true, replay: true, shiftReplay: true },
   home: [

@@ -2,11 +2,13 @@
 # Build the folder that `railway up` uploads: the Docker allow-list from this checkout plus the
 # derived café analytics bundle (deploy/cafe-data), which is never committed.
 #
-#   visitors_monitoring/deploy/make-upload-dir.sh DEST [OUTPUTS]
+#   RYM_PUBLIC_MEDIA=DIR visitors_monitoring/deploy/make-upload-dir.sh DEST [OUTPUTS]
 #
 # OUTPUTS defaults to visitors_monitoring/outputs. Only event, report, session, crossing, zone,
 # queue and binned-position files are copied; recordings and model files are never read.
 # Absolute paths inside the JSON reports are reduced to bare file names.
+# RYM_PUBLIC_MEDIA (optional): a folder of approved, derived web excerpts (*.mp4 and *.jpg
+# only), copied to deploy/media/ and served at /local-media/. Raw recordings never go there.
 set -euo pipefail
 DEST="${1:?usage: make-upload-dir.sh DEST [OUTPUTS]}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -42,4 +44,11 @@ mkdir -p "$BUNDLE/reports/g421_cal_trk_final_full"
 cp "$OUTPUTS/reports/g421_cal_trk_final_full/G421.json" "$BUNDLE/reports/g421_cal_trk_final_full/"
 find "$BUNDLE" -name '*.json' -exec sed -i -E 's#"/[^"]*/([^"/]+)"#"\1"#g' {} +
 if grep -rq '"/home/\|"/Users/\|"[A-Z]:\\\\' "$BUNDLE"; then echo "absolute paths remain in $BUNDLE" >&2; exit 1; fi
+
+if [ -n "${RYM_PUBLIC_MEDIA:-}" ]; then
+  MEDIA="$DEST/visitors_monitoring/deploy/media"
+  mkdir -p "$MEDIA"
+  find "$RYM_PUBLIC_MEDIA" -maxdepth 1 -type f \( -name '*.mp4' -o -name '*.jpg' \) -exec cp {} "$MEDIA/" \;
+  echo "public media: $(ls "$MEDIA" | wc -l) files ($(du -sh "$MEDIA" | cut -f1))"
+fi
 echo "upload folder ready: $DEST ($(du -sh "$DEST" | cut -f1))"

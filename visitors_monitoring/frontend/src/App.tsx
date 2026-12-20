@@ -1,7 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { Spinner } from '@/components/ui/spinner'
-import { roleHome, storedRole } from '@/state/role'
+import { LandingPage } from '@/views/LandingPage'
 import { RoleLanding } from '@/views/RoleLanding'
 import { AppHeader } from '@/components/app/AppHeader'
 import { SyncChip } from '@/components/app/DataState'
@@ -10,7 +9,6 @@ import { DemoProvider } from '@/demo/DemoProvider'
 import { SessionProvider } from '@/state/session'
 import { FloorAnalyticsView } from '@/views/FloorAnalyticsView'
 import { ManagerView } from '@/views/ManagerView'
-import { ReplayView } from '@/views/ReplayView'
 import { useView, type View } from '@/views/routes'
 import { StaffView } from '@/views/StaffView'
 
@@ -25,33 +23,41 @@ function Shell({ view }: { view: View }) {
       <DemoEntry />
       <SyncChip testId="sync-status" srOnly />
       <div id="main" className="flex flex-1 flex-col">
-        {view === 'staff' ? <StaffView /> : view === 'manager' ? <ManagerView /> : view === 'floor' ? <FloorAnalyticsView /> : <ReplayView />}
+        {view === 'staff' ? <StaffView /> : view === 'manager' ? <ManagerView /> : <FloorAnalyticsView />}
       </div>
       <DemoNotification view={view} />
     </div>
   )
 }
 
-/** The bare address (no view, no parameters) is the role choice; any deep link opens directly. */
-const bareAddress = () => !window.location.hash && !window.location.search
+/**
+ * Entry: the bare address is the product page; `#/start` is the workspace choice (Staff or
+ * Manager); every other address opens the application directly (deep links keep working).
+ */
+type Entry = 'landing' | 'start' | 'app'
+function entryOf(): Entry {
+  if (window.location.hash === '#/start') return 'start'
+  return !window.location.hash && !window.location.search ? 'landing' : 'app'
+}
 
-/** A remembered role on the bare address goes straight to that role's home. */
-function RoleRedirect({ role }: { role: 'staff' | 'manager' }) {
+function useEntry(): Entry {
+  const [entry, setEntry] = useState<Entry>(entryOf)
   useEffect(() => {
-    void roleHome(role).then((url) => window.location.replace(url))
-  }, [role])
-  return (
-    <main className="grid min-h-dvh place-items-center text-muted-foreground" data-testid="role-redirect">
-      <Spinner />
-    </main>
-  )
+    const onChange = () => setEntry(entryOf())
+    window.addEventListener('hashchange', onChange)
+    window.addEventListener('popstate', onChange)
+    return () => {
+      window.removeEventListener('hashchange', onChange)
+      window.removeEventListener('popstate', onChange)
+    }
+  }, [])
+  return entry
 }
 
 export default function App() {
-  if (bareAddress()) {
-    const role = storedRole()
-    return role ? <RoleRedirect role={role} /> : <RoleLanding />
-  }
+  const entry = useEntry()
+  if (entry === 'landing') return <LandingPage />
+  if (entry === 'start') return <RoleLanding />
   return <Routed />
 }
 

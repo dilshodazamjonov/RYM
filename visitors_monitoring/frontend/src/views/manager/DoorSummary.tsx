@@ -13,7 +13,7 @@ import { counterMaskSummary, layoutFor } from '@/data/layouts/g421'
 import { zoneRows } from '@/domain/zoneTraffic'
 import { isVisitorEvent } from '@/domain/events'
 import { clockLabel } from '@/domain/format'
-import { requestFootage, setDetailsNote } from '@/state/presentation'
+import { setDetailsNote } from '@/state/presentation'
 import { useSession } from '@/state/session'
 
 const NO_MEDIA: never[] = []
@@ -23,9 +23,10 @@ const NO_MEDIA: never[] = []
  * Exits, lost tracks, raw units and caveats are handed to the Details panel.
  */
 export default function DoorSummary() {
-  const { analytics, run, shared, clock, managerAtMs } = useSession()
+  const { analytics, run, shared, managerAtMs } = useSession()
   const [layer, setLayer] = useMapLayer()
   const [focus, setFocus] = useState<Focus>(null)
+  const [watchFrom, setWatchFrom] = useState<number | null>(null)
   const snap = analytics.snapshot
   const heatEnabled = shared.support === 'supported'
   const heat = useHeatmap(heatEnabled, run?.runId ?? null, run?.cameraId ?? null, snap?.asOfMs ?? null)
@@ -142,11 +143,17 @@ export default function DoorSummary() {
     )
   }
 
+  // Watch a moment of the recording in place: the Camera view plays it from there (the figures
+  // stay on their period; Replay is no longer a separate workspace).
   const watch = (tsMs: number) => {
     if (!camera) return
-    clock.seek(tsMs)
-    requestFootage(camera.file)
-    window.location.hash = '#/replay'
+    setWatchFrom(tsMs)
+    setLayer('camera')
+    document.querySelector('[data-testid="cafe-map"]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+  const changeLayer = (l: typeof layer) => {
+    if (l !== 'camera') setWatchFrom(null)
+    setLayer(l)
   }
   const entrance = layout ? 'Right entrance' : 'Monitored door'
   return (
@@ -169,7 +176,8 @@ export default function DoorSummary() {
             heat={heat}
             heatUnavailable={heatEnabled ? null : 'this API does not serve the movement data.'}
             layer={layer}
-            onLayer={setLayer}
+            onLayer={changeLayer}
+            watchFromMs={watchFrom}
             focus={focus}
             onFocus={setFocus}
             camera={camera}
