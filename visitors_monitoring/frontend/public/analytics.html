@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>RYM · Business Analytics</title>
+<title>RYM · Feed Up · Business Analytics</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <style>
@@ -57,15 +57,14 @@
 <header>
   <div class="wrap bar">
     <a class="logo" href="/" translate="no">RYM</a>
-    <span class="title">Business Analytics</span>
+    <span class="title">Feed Up · Business Analytics</span>
     <span class="spacer"></span>
     <div class="filters">
       <select id="branch" aria-label="Branch">
-        <option value="all">All branches</option>
-        <option value="chilonzor">Chilonzor</option>
-        <option value="yunusobod">Yunusobod</option>
-        <option value="mirzo">Mirzo Ulugbek</option>
-        <option value="sergeli">Sergeli</option>
+        <option value="all">All Feed Up branches</option>
+        <option value="magic">Magic City</option>
+        <option value="c1">C1</option>
+        <option value="citymall">City Mall</option>
       </select>
       <select id="range" aria-label="Date range">
         <option value="1">Today</option>
@@ -123,10 +122,9 @@
 (() => {
   // ---------- deterministic illustrative data (60 days × 16 opening hours × 4 branches) ----------
   const BRANCHES = [
-    { id: 'chilonzor', name: 'Chilonzor',     scale: 1.00, aov: 98000,  occ: 0.71, resp: 102, newShare: 0.34, trend: 0.0040 },
-    { id: 'yunusobod', name: 'Yunusobod',     scale: 0.86, aov: 112000, occ: 0.66, resp: 94,  newShare: 0.38, trend: 0.0055 },
-    { id: 'mirzo',     name: 'Mirzo Ulugbek', scale: 0.74, aov: 104000, occ: 0.62, resp: 121, newShare: 0.41, trend: 0.0030 },
-    { id: 'sergeli',   name: 'Sergeli',       scale: 0.58, aov: 86000,  occ: 0.55, resp: 138, newShare: 0.45, trend: 0.0070 },
+    { id: 'magic',    name: 'Magic City', scale: 1.00, aov: 98000,  occ: 0.71, resp: 102, newShare: 0.36, trend: 0.0045 },
+    { id: 'c1',       name: 'C1',         scale: 0.78, aov: 92000,  occ: 0.64, resp: 118, newShare: 0.33, trend: 0.0035 },
+    { id: 'citymall', name: 'City Mall',  scale: 0.88, aov: 104000, occ: 0.67, resp: 109, newShare: 0.42, trend: 0.0060 },
   ];
   const HOURS = Array.from({ length: 16 }, (_, i) => 8 + i); // 08:00–23:00
   // Relative hourly traffic: breakfast, lunch peak, evening peak.
@@ -223,10 +221,10 @@
     const sel = $('branch').value, days = Number($('range').value);
     const ids = sel === 'all' ? BRANCHES.map(b => b.id) : [sel];
     const cur = agg(ids, days), prev = agg(ids, days, days);
-    const label = sel === 'all' ? 'All branches' : BRANCHES.find(b => b.id === sel).name;
+    const label = sel === 'all' ? 'Feed Up · all branches' : BRANCHES.find(b => b.id === sel).name;
     const rangeTxt = { 1: 'Today, 20 December 2026', 7: 'Last 7 days · 14–20 December 2026', 30: 'Last 30 days · 21 November – 20 December 2026' }[days];
     $('heading').textContent = label;
-    $('subhead').textContent = `${rangeTxt} · ${ids.length} branch${ids.length > 1 ? 'es' : ''}`;
+    $('subhead').textContent = `${rangeTxt} · ${ids.length > 1 ? `${ids.length} branches` : 'Feed Up'}`;
 
     $('k-customers').textContent = nf.format(cur.cust);
     $('k-customers-d').innerHTML = `${signed(growth(cur.cust, prev.cust))} · ${nf.format(Math.round(cur.cust / days))} per day`;
@@ -271,7 +269,7 @@
       $('cap-revenue').textContent = 'Revenue (M UZS) and orders by hour, today';
     } else {
       const byDay = Array.from({ length: days }, (_, i) => DAYS - days + i);
-      charts.revenue.data.labels = byDay.map(d => data.chilonzor[d].date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+      charts.revenue.data.labels = byDay.map(d => data.magic[d].date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
       charts.revenue.data.datasets[0].data = byDay.map(d => sum(ids, id => data[id][d].revenue) / 1e6);
       charts.revenue.data.datasets[1].data = byDay.map(d => sum(ids, id => data[id][d].orders));
       $('cap-revenue').textContent = 'Daily revenue (M UZS) and orders';
