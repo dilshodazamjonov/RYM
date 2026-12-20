@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RYM · Business Analytics</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  :root { --fg:#152f2d; --muted:#53635f; --brand:#00634f; --brand-2:#2f8f76; --brand-3:#9fd0bf; --soft:#eff2ee; --accent:#e2f1ed; --border:#dfe5e1; --warn:#a8440b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#fff; color:var(--fg); font-family:"Inter Variable","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:1320px; margin:0 auto; padding:0 24px; }
+  header { border-bottom:1px solid var(--border); background:#fff; position:sticky; top:0; z-index:5; }
+  .bar { display:flex; align-items:center; gap:16px; min-height:64px; flex-wrap:wrap; padding:10px 0; }
+  .logo { font-size:26px; font-weight:900; letter-spacing:-0.06em; color:var(--fg); text-decoration:none; }
+  .title { font-size:15px; font-weight:600; color:var(--muted); padding-left:14px; border-left:1px solid var(--border); }
+  .spacer { flex:1; }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; }
+  select { appearance:none; height:40px; padding:0 36px 0 14px; border:1px solid var(--border); border-radius:10px; background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2353635f' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center; font:600 14px inherit; font-family:inherit; color:var(--fg); cursor:pointer; }
+  select:focus-visible { outline:3px solid var(--accent); border-color:var(--brand); }
+  main { padding:24px 0 48px; }
+  .head { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+  h1 { margin:0; font-size:32px; letter-spacing:-0.04em; line-height:1.1; }
+  .sub { margin:6px 0 0; color:var(--muted); font-size:15px; }
+  .badge { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:var(--muted); background:var(--soft); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
+  .badge::before { content:""; width:7px; height:7px; border-radius:50%; background:#c79a3a; }
+  .kpis { display:grid; grid-template-columns:repeat(6,1fr); gap:1px; background:var(--border); border:1px solid var(--border); border-radius:16px; overflow:hidden; margin-bottom:18px; }
+  .kpi { background:#fff; padding:16px 18px; min-width:0; }
+  .kpi h3 { margin:0 0 6px; font-size:13px; font-weight:600; color:var(--muted); }
+  .kpi .v { font-size:26px; font-weight:800; letter-spacing:-0.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .kpi .v small { font-size:14px; font-weight:600; color:var(--muted); }
+  .kpi .d { margin-top:4px; font-size:12.5px; color:var(--muted); }
+  .up { color:var(--brand); font-weight:700; } .down { color:var(--warn); font-weight:700; }
+  .grid { display:grid; gap:18px; margin-bottom:18px; }
+  .g2 { grid-template-columns:3fr 2fr; } .g2b { grid-template-columns:2fr 3fr; } .g3 { grid-template-columns:1fr 1fr 1fr; }
+  .card { border:1px solid var(--border); border-radius:16px; padding:18px 20px; background:#fff; min-width:0; }
+  .card h2 { margin:0; font-size:17px; letter-spacing:-0.01em; }
+  .card .cap { margin:3px 0 12px; font-size:13px; color:var(--muted); }
+  .ch { position:relative; height:260px; }
+  .ch.sm { height:220px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th { text-align:left; font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; padding:10px 12px; border-bottom:1px solid var(--border); }
+  td { padding:12px; border-bottom:1px solid var(--border); font-variant-numeric:tabular-nums; }
+  td.num, th.num { text-align:right; }
+  tr.best td { background:var(--accent); }
+  tr.best td:first-child { box-shadow:inset 3px 0 0 var(--brand); }
+  tr.sel td { font-weight:700; }
+  .top { display:inline-block; margin-left:8px; font-size:11px; font-weight:700; color:#fff; background:var(--brand); border-radius:6px; padding:2px 6px; vertical-align:1px; }
+  .tablewrap { overflow-x:auto; }
+  footer { color:var(--muted); font-size:12.5px; padding:18px 0 32px; border-top:1px solid var(--border); }
+  @media (max-width:1100px) { .kpis { grid-template-columns:repeat(3,1fr); } .g2, .g2b, .g3 { grid-template-columns:1fr; } }
+  @media (max-width:640px) { .wrap { padding:0 14px; } .kpis { grid-template-columns:repeat(2,1fr); } .kpi .v { font-size:22px; } h1 { font-size:26px; } .title { display:none; } .filters { width:100%; } .filters select { flex:1; } .ch { height:230px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="logo" href="/" translate="no">RYM</a>
+    <span class="title">Business Analytics</span>
+    <span class="spacer"></span>
+    <div class="filters">
+      <select id="branch" aria-label="Branch">
+        <option value="all">All branches</option>
+        <option value="chilonzor">Chilonzor</option>
+        <option value="yunusobod">Yunusobod</option>
+        <option value="mirzo">Mirzo Ulugbek</option>
+        <option value="sergeli">Sergeli</option>
+      </select>
+      <select id="range" aria-label="Date range">
+        <option value="1">Today</option>
+        <option value="7" selected>Last 7 days</option>
+        <option value="30">Last 30 days</option>
+      </select>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="head">
+    <div>
+      <h1 id="heading">All branches</h1>
+      <p class="sub" id="subhead"></p>
+    </div>
+    <span class="badge" title="Generated sample figures for demonstration; not measured results">Illustrative branch data</span>
+  </div>
+
+  <section class="kpis" aria-label="Key figures">
+    <div class="kpi"><h3>Total customers</h3><div class="v" id="k-customers"></div><div class="d" id="k-customers-d"></div></div>
+    <div class="kpi"><h3>Total revenue</h3><div class="v" id="k-revenue"></div><div class="d" id="k-revenue-d"></div></div>
+    <div class="kpi"><h3>Average order value</h3><div class="v" id="k-aov"></div><div class="d" id="k-aov-d"></div></div>
+    <div class="kpi"><h3>Table occupancy</h3><div class="v" id="k-occ"></div><div class="d" id="k-occ-d"></div></div>
+    <div class="kpi"><h3>Avg cleaning response</h3><div class="v" id="k-resp"></div><div class="d" id="k-resp-d"></div></div>
+    <div class="kpi"><h3>Customer traffic growth</h3><div class="v" id="k-growth"></div><div class="d">vs previous period</div></div>
+  </section>
+
+  <div class="grid g2">
+    <section class="card"><h2>Customer traffic throughout the day</h2><p class="cap" id="cap-traffic"></p><div class="ch"><canvas id="c-traffic"></canvas></div></section>
+    <section class="card"><h2>Peak visiting hours</h2><p class="cap">Average customers per hour · top 3 hours highlighted</p><div class="ch"><canvas id="c-peak"></canvas></div></section>
+  </div>
+  <div class="grid g2b">
+    <section class="card"><h2>Branch performance comparison</h2><p class="cap">Revenue (million UZS) and customers, same period</p><div class="ch"><canvas id="c-branches"></canvas></div></section>
+    <section class="card"><h2>Revenue trends</h2><p class="cap" id="cap-revenue"></p><div class="ch"><canvas id="c-revenue"></canvas></div></section>
+  </div>
+
+  <section class="card" style="margin-bottom:18px">
+    <h2>Branch performance</h2><p class="cap">Selected period · best-performing branch by revenue highlighted</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Branch</th><th class="num">Customers</th><th class="num">Revenue</th><th class="num">Occupancy</th><th class="num">Response time</th><th class="num">Growth</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+  </section>
+
+  <h2 style="font-size:21px;letter-spacing:-0.02em;margin:26px 0 12px">Customer analytics</h2>
+  <div class="grid g3">
+    <section class="card"><h2>New vs returning customers</h2><p class="cap" id="cap-nr"></p><div class="ch sm"><canvas id="c-nr"></canvas></div></section>
+    <section class="card"><h2>Visits by time of day</h2><p class="cap">Share of customers</p><div class="ch sm"><canvas id="c-tod"></canvas></div></section>
+    <section class="card"><h2>Most visited branches</h2><p class="cap">Customers in the selected period</p><div class="ch sm"><canvas id="c-most"></canvas></div></section>
+  </div>
+</main>
+<footer class="wrap">Illustrative branch data: generated sample figures for demonstration, not measured results. RYM · Business Analytics.</footer>
+
+<script>
+(() => {
+  // ---------- deterministic illustrative data (60 days × 16 opening hours × 4 branches) ----------
+  const BRANCHES = [
+    { id: 'chilonzor', name: 'Chilonzor',     scale: 1.00, aov: 98000,  occ: 0.71, resp: 102, newShare: 0.34, trend: 0.0040 },
+    { id: 'yunusobod', name: 'Yunusobod',     scale: 0.86, aov: 112000, occ: 0.66, resp: 94,  newShare: 0.38, trend: 0.0055 },
+    { id: 'mirzo',     name: 'Mirzo Ulugbek', scale: 0.74, aov: 104000, occ: 0.62, resp: 121, newShare: 0.41, trend: 0.0030 },
+    { id: 'sergeli',   name: 'Sergeli',       scale: 0.58, aov: 86000,  occ: 0.55, resp: 138, newShare: 0.45, trend: 0.0070 },
+  ];
+  const HOURS = Array.from({ length: 16 }, (_, i) => 8 + i); // 08:00–23:00
+  // Relative hourly traffic: breakfast, lunch peak, evening peak.
+  const PROFILE = [6, 9, 11, 10, 14, 22, 24, 15, 10, 9, 12, 18, 23, 21, 14, 7];
+  const DAYS = 60;
+  let seed = 20261220;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  const data = {}; // data[branch][day] = { hours:[customers], orders, revenue, occ, resp, newC }
+  for (const b of BRANCHES) {
+    data[b.id] = [];
+    for (let d = 0; d < DAYS; d++) {          // d = 0 oldest … DAYS-1 today
+      const date = new Date(2026, 11, 20 - (DAYS - 1 - d));
+      const wd = date.getDay();
+      const weekend = wd === 0 || wd === 6 ? 1.22 : wd === 5 ? 1.1 : 1;
+      const dayF = weekend * (1 + b.trend * (d - DAYS)) * (0.93 + rnd() * 0.14);
+      const hours = PROFILE.map(p => Math.max(0, Math.round(p * 2.1 * b.scale * dayF * (0.85 + rnd() * 0.3))));
+      const cust = hours.reduce((a, v) => a + v, 0);
+      const orders = Math.round(cust * 0.8);
+      const aov = b.aov * (0.95 + rnd() * 0.1);
+      data[b.id].push({
+        date, hours, cust, orders, revenue: Math.round(orders * aov),
+        occ: Math.min(0.95, b.occ * weekend * (0.94 + rnd() * 0.1)),
+        resp: Math.round(b.resp * (0.88 + rnd() * 0.24)),
+        newC: Math.round(cust * b.newShare * (0.9 + rnd() * 0.2)),
+      });
+    }
+  }
+
+  // ---------- aggregation ----------
+  const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
+  function agg(ids, days, offset = 0) {
+    const rows = [];
+    for (const id of ids) for (let d = DAYS - days - offset; d < DAYS - offset; d++) rows.push({ id, ...data[id][d], d });
+    const cust = sum(rows, r => r.cust), orders = sum(rows, r => r.orders), revenue = sum(rows, r => r.revenue);
+    return {
+      rows, cust, orders, revenue,
+      aov: orders ? revenue / orders : 0,
+      occ: sum(rows, r => r.occ * r.cust) / (cust || 1),             // customer-weighted
+      resp: sum(rows, r => r.resp * r.cust) / (cust || 1),
+      newC: sum(rows, r => r.newC),
+      hours: HOURS.map((_, h) => sum(rows, r => r.hours[h]) / days),  // average per day
+    };
+  }
+  const growth = (cur, prev) => prev ? (cur - prev) / prev * 100 : 0;
+
+  // ---------- formatting ----------
+  const nf = new Intl.NumberFormat('en-US');
+  const fmtUZS = v => v >= 1e9 ? `${(v / 1e9).toFixed(2)} bn` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} M` : nf.format(Math.round(v));
+  const fmtTime = s => `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, '0')}s`;
+  const pct = v => `${v.toFixed(1)}%`;
+  const signed = v => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(v).toFixed(1)}%</span>`;
+  const hh = h => `${String(h).padStart(2, '0')}:00`;
+  const $ = id => document.getElementById(id);
+
+  // ---------- charts ----------
+  const C = { brand: '#00634f', brand2: '#2f8f76', brand3: '#9fd0bf', soft: '#dfe5e1', fg: '#152f2d', muted: '#53635f', warm: '#c79a3a' };
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  Chart.defaults.color = C.muted;
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.boxWidth = 8;
+  Chart.defaults.plugins.tooltip.backgroundColor = C.fg;
+  Chart.defaults.plugins.tooltip.padding = 10;
+  Chart.defaults.maintainAspectRatio = false;
+  const grid = { color: '#eef2ef' };
+  const mk = (id, cfg) => new Chart($(id), cfg);
+  const charts = {
+    traffic: mk('c-traffic', { type: 'line', data: { labels: HOURS.map(hh), datasets: [
+      { label: 'Selected period', data: [], borderColor: C.brand, backgroundColor: 'rgba(0,99,79,0.10)', fill: true, tension: 0.35, pointRadius: 2 },
+      { label: 'Previous period', data: [], borderColor: C.brand3, borderDash: [5, 4], tension: 0.35, pointRadius: 0 } ] },
+      options: { interaction: { mode: 'index', intersect: false }, scales: { y: { grid, beginAtZero: true, title: { display: true, text: 'Customers / hour' } }, x: { grid: { display: false } } },
+        plugins: { tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${c.parsed.y.toFixed(1)} customers` } } } } }),
+    peak: mk('c-peak', { type: 'bar', data: { labels: HOURS.map(hh), datasets: [{ label: 'Customers / hour', data: [], borderRadius: 5 }] },
+      options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${c.parsed.y.toFixed(1)} customers on average` } } }, scales: { y: { grid, beginAtZero: true }, x: { grid: { display: false } } } } }),
+    branches: mk('c-branches', { type: 'bar', data: { labels: BRANCHES.map(b => b.name), datasets: [
+      { label: 'Revenue (M UZS)', data: [], backgroundColor: [], borderRadius: 6, yAxisID: 'y' },
+      { label: 'Customers', data: [], type: 'line', borderColor: C.warm, backgroundColor: C.warm, pointRadius: 4, yAxisID: 'y1' } ] },
+      options: { interaction: { mode: 'index', intersect: false }, scales: { y: { grid, beginAtZero: true, title: { display: true, text: 'Revenue, M UZS' } }, y1: { position: 'right', beginAtZero: true, grid: { display: false }, title: { display: true, text: 'Customers' } }, x: { grid: { display: false } } },
+        plugins: { tooltip: { callbacks: { label: c => c.datasetIndex === 0 ? ` Revenue: ${c.parsed.y.toFixed(1)} M UZS` : ` Customers: ${nf.format(c.parsed.y)}` } } } } }),
+    revenue: mk('c-revenue', { type: 'bar', data: { labels: [], datasets: [
+      { label: 'Revenue (M UZS)', data: [], backgroundColor: C.brand, borderRadius: 4 },
+      { label: 'Orders', data: [], type: 'line', borderColor: C.warm, backgroundColor: C.warm, tension: 0.3, pointRadius: 2, yAxisID: 'y1' } ] },
+      options: { interaction: { mode: 'index', intersect: false }, scales: { y: { grid, beginAtZero: true }, y1: { position: 'right', beginAtZero: true, grid: { display: false } }, x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } } },
+        plugins: { tooltip: { callbacks: { label: c => c.datasetIndex === 0 ? ` Revenue: ${c.parsed.y.toFixed(2)} M UZS` : ` Orders: ${nf.format(c.parsed.y)}` } } } } }),
+    nr: mk('c-nr', { type: 'doughnut', data: { labels: ['New', 'Returning'], datasets: [{ data: [], backgroundColor: [C.brand3, C.brand], borderWidth: 0 }] },
+      options: { cutout: '64%', plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => ` ${c.label}: ${nf.format(c.parsed)} (${(c.parsed / (c.dataset.data[0] + c.dataset.data[1]) * 100).toFixed(1)}%)` } } } } }),
+    tod: mk('c-tod', { type: 'bar', data: { labels: ['Morning 08–11', 'Lunch 12–15', 'Afternoon 16–18', 'Evening 19–23'], datasets: [{ data: [], backgroundColor: [C.brand3, C.brand, C.brand3, C.brand2], borderRadius: 6 }] },
+      options: { indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${c.parsed.x.toFixed(1)}% of customers` } } }, scales: { x: { grid, beginAtZero: true, ticks: { callback: v => v + '%' } }, y: { grid: { display: false } } } } }),
+    most: mk('c-most', { type: 'bar', data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderRadius: 6 }] },
+      options: { indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${nf.format(c.parsed.x)} customers` } } }, scales: { x: { grid, beginAtZero: true }, y: { grid: { display: false } } } } }),
+  };
+
+  // ---------- render ----------
+  function render() {
+    const sel = $('branch').value, days = Number($('range').value);
+    const ids = sel === 'all' ? BRANCHES.map(b => b.id) : [sel];
+    const cur = agg(ids, days), prev = agg(ids, days, days);
+    const label = sel === 'all' ? 'All branches' : BRANCHES.find(b => b.id === sel).name;
+    const rangeTxt = { 1: 'Today, 20 December 2026', 7: 'Last 7 days · 14–20 December 2026', 30: 'Last 30 days · 21 November – 20 December 2026' }[days];
+    $('heading').textContent = label;
+    $('subhead').textContent = `${rangeTxt} · ${ids.length} branch${ids.length > 1 ? 'es' : ''}`;
+
+    $('k-customers').textContent = nf.format(cur.cust);
+    $('k-customers-d').innerHTML = `${signed(growth(cur.cust, prev.cust))} · ${nf.format(Math.round(cur.cust / days))} per day`;
+    $('k-revenue').innerHTML = `${fmtUZS(cur.revenue)} <small>UZS</small>`;
+    $('k-revenue-d').innerHTML = `${signed(growth(cur.revenue, prev.revenue))} · ${nf.format(cur.orders)} orders`;
+    $('k-aov').innerHTML = `${nf.format(Math.round(cur.aov / 100) * 100)} <small>UZS</small>`;
+    $('k-aov-d').innerHTML = signed(growth(cur.aov, prev.aov));
+    $('k-occ').textContent = pct(cur.occ * 100);
+    $('k-occ-d').innerHTML = `${signed(growth(cur.occ, prev.occ))} · peak-hour seating`;
+    $('k-resp').textContent = fmtTime(cur.resp);
+    const dr = growth(cur.resp, prev.resp);
+    $('k-resp-d').innerHTML = `<span class="${dr <= 0 ? 'up' : 'down'}">${dr <= 0 ? '▼' : '▲'} ${Math.abs(dr).toFixed(1)}%</span> · alert to cleaned`;
+    const g = growth(cur.cust, prev.cust);
+    $('k-growth').innerHTML = `<span class="${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${g.toFixed(1)}%</span>`;
+
+    // Traffic through the day
+    charts.traffic.data.datasets[0].data = cur.hours;
+    charts.traffic.data.datasets[1].data = prev.hours;
+    $('cap-traffic').textContent = `Average customers per hour, ${days === 1 ? 'today vs yesterday' : `this ${days}-day period vs the previous one`}`;
+    charts.traffic.update();
+
+    // Peak hours: top 3 highlighted
+    const top = [...cur.hours].map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[1]);
+    charts.peak.data.datasets[0].data = cur.hours;
+    charts.peak.data.datasets[0].backgroundColor = cur.hours.map((_, i) => top.includes(i) ? C.brand : C.brand3);
+    charts.peak.update();
+
+    // Branch comparison (always all branches; selected one emphasised)
+    const per = BRANCHES.map(b => ({ b, cur: agg([b.id], days), prev: agg([b.id], days, days) }));
+    charts.branches.data.datasets[0].data = per.map(p => p.cur.revenue / 1e6);
+    charts.branches.data.datasets[0].backgroundColor = per.map(p => sel === 'all' || p.b.id === sel ? C.brand : C.brand3);
+    charts.branches.data.datasets[1].data = per.map(p => p.cur.cust);
+    charts.branches.update();
+
+    // Revenue trend: hourly today, daily otherwise
+    if (days === 1) {
+      const rows = cur.rows;
+      charts.revenue.data.labels = HOURS.map(hh);
+      const share = HOURS.map((_, h) => sum(rows, r => r.hours[h]) / (cur.cust || 1));
+      charts.revenue.data.datasets[0].data = share.map(s => s * cur.revenue / 1e6);
+      charts.revenue.data.datasets[1].data = share.map(s => Math.round(s * cur.orders));
+      $('cap-revenue').textContent = 'Revenue (M UZS) and orders by hour, today';
+    } else {
+      const byDay = Array.from({ length: days }, (_, i) => DAYS - days + i);
+      charts.revenue.data.labels = byDay.map(d => data.chilonzor[d].date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+      charts.revenue.data.datasets[0].data = byDay.map(d => sum(ids, id => data[id][d].revenue) / 1e6);
+      charts.revenue.data.datasets[1].data = byDay.map(d => sum(ids, id => data[id][d].orders));
+      $('cap-revenue').textContent = 'Daily revenue (M UZS) and orders';
+    }
+    charts.revenue.update();
+
+    // Table
+    const best = per.reduce((a, p) => p.cur.revenue > a.cur.revenue ? p : a, per[0]);
+    $('tbody').innerHTML = [...per].sort((a, b) => b.cur.revenue - a.cur.revenue).map(p => `
+      <tr class="${p === best ? 'best' : ''} ${p.b.id === sel ? 'sel' : ''}">
+        <td>${p.b.name}${p === best ? '<span class="top">Top</span>' : ''}</td>
+        <td class="num">${nf.format(p.cur.cust)}</td>
+        <td class="num">${fmtUZS(p.cur.revenue)} UZS</td>
+        <td class="num">${pct(p.cur.occ * 100)}</td>
+        <td class="num">${fmtTime(p.cur.resp)}</td>
+        <td class="num">${signed(growth(p.cur.cust, p.prev.cust))}</td>
+      </tr>`).join('');
+
+    // Customer analytics
+    charts.nr.data.datasets[0].data = [cur.newC, cur.cust - cur.newC];
+    $('cap-nr').textContent = `${nf.format(cur.cust)} customers · ${(cur.newC / cur.cust * 100).toFixed(1)}% new`;
+    charts.nr.update();
+    const band = (a, b) => sum(HOURS.map((h, i) => [h, i]).filter(([h]) => h >= a && h <= b), ([, i]) => cur.hours[i]);
+    const tot = sum(cur.hours, v => v) || 1;
+    charts.tod.data.datasets[0].data = [band(8, 11), band(12, 15), band(16, 18), band(19, 23)].map(v => v / tot * 100);
+    charts.tod.update();
+    const most = [...per].sort((a, b) => b.cur.cust - a.cur.cust);
+    charts.most.data.labels = most.map(p => p.b.name);
+    charts.most.data.datasets[0].data = most.map(p => p.cur.cust);
+    charts.most.data.datasets[0].backgroundColor = most.map(p => sel === 'all' || p.b.id === sel ? C.brand : C.brand3);
+    charts.most.update();
+  }
+  $('branch').addEventListener('change', render);
+  $('range').addEventListener('change', render);
+  render();
+})();
+</script>
+</body>
+</html>

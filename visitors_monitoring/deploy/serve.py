@@ -28,6 +28,7 @@ import os
 import re
 from pathlib import Path
 
+from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -108,6 +109,14 @@ def build() -> ASGIApp:
     api = create_app(load_settings())  # environment only; no .env file in production
     if not (DIST_DIR / "index.html").is_file():
         raise RuntimeError(f"frontend build not found at {DIST_DIR}")
+    # Standalone business analytics page (illustrative branch data, no API calls).
+    analytics_page = DIST_DIR / "analytics.html"
+    if analytics_page.is_file():
+
+        @api.get("/analytics", include_in_schema=False)
+        async def analytics() -> FileResponse:
+            return FileResponse(analytics_page, media_type="text/html")
+
     if MEDIA_DIR.is_dir():
         api.mount("/local-media", StaticFiles(directory=MEDIA_DIR), name="media")
     # Mounted last, so every API route above takes precedence.
