@@ -79,7 +79,7 @@ export function SharedSessionBar({ className }: { className?: string }) {
               setName(shared.actorId)
               setEditingName(true)
             }}
-            title="Change your demo name"
+            title="Change your name"
           >
             <UserRound aria-hidden="true" className="size-3.5" />
             You: <span className="font-semibold text-foreground" data-testid="actor-id">{shared.actorId}</span> (unverified)

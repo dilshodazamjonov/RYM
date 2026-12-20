@@ -23,7 +23,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from delever_vision.config import CameraConfig, Point2D, TableConfig
-from delever_vision.events import TableEvent, TableState
+from delever_vision.events import DISMISSAL_REASONS, TableEvent, TableState
 from delever_vision.geometry import denormalize_polygon
 
 
@@ -121,6 +121,7 @@ class TableAnalyticsSummary(BaseModel):
     # Cleaning incident metrics
     incidents_opened: int
     incidents_resolved: int
+    incidents_dismissed: int = 0
     incidents_unresolved: int
     review_needed_count: int
     median_cleaning_delay_ms: int | None = None
@@ -207,6 +208,7 @@ class _TableTracker:
     # Incident tracking
     opened_incidents: set[str] = None  # type: ignore[assignment]
     resolved_incidents: set[str] = None  # type: ignore[assignment]
+    dismissed_incidents: set[str] = None  # type: ignore[assignment]
     review_incidents: set[str] = None  # type: ignore[assignment]
     cleaning_delays_ms: list[int] = None  # type: ignore[assignment]
 
@@ -214,6 +216,7 @@ class _TableTracker:
         self.complete_visit_durations_ms = []
         self.opened_incidents = set()
         self.resolved_incidents = set()
+        self.dismissed_incidents = set()
         self.review_incidents = set()
         self.cleaning_delays_ms = []
 
@@ -400,6 +403,13 @@ def compute_table_analytics(
 
         elif ev.type == "cleaning_opened" and ev.incident_id:
             tr.opened_incidents.add(ev.incident_id)
+        elif ev.incident_id and (
+            ev.type == "cleaning_dismissed"
+            or (ev.type == "cleaning_resolved" and ev.reason in DISMISSAL_REASONS)
+        ):
+            # Monitoring switched off: not a cleaning, never a cleaning delay (contract 1.1;
+            # the legacy form was a cleaning_resolved with reason dirty_disabled_by_system).
+            tr.dismissed_incidents.add(ev.incident_id)
         elif ev.type == "cleaning_resolved" and ev.incident_id:
             tr.resolved_incidents.add(ev.incident_id)
             if ev.duration_ms is not None and ev.duration_ms >= 0:
@@ -492,7 +502,12 @@ def compute_table_analytics(
         elif loc_status == "observing_clean_idle":
             observing_ids.append(tcfg.table_id)
 
-        unresolved = len(tr.opened_incidents - tr.resolved_incidents - tr.review_incidents)
+        unresolved = len(
+            tr.opened_incidents
+            - tr.resolved_incidents
+            - tr.review_incidents
+            - tr.dismissed_incidents
+        )
 
         summary = TableAnalyticsSummary(
             table_id=tcfg.table_id,
@@ -524,6 +539,7 @@ def compute_table_analytics(
             ),
             incidents_opened=len(tr.opened_incidents),
             incidents_resolved=len(tr.resolved_incidents),
+            incidents_dismissed=len(tr.dismissed_incidents),
             incidents_unresolved=unresolved,
             review_needed_count=len(tr.review_incidents),
             median_cleaning_delay_ms=med_delay_ms,

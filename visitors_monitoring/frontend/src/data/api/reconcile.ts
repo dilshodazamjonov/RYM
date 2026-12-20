@@ -15,7 +15,9 @@ export function reconcile(projection: Projection | null, snap: AnalyticsSnapshot
   if (!projection || !snap) return { status: 'pending', asOfMs: snap?.asOfMs ?? null, problems: [] }
   if (snap.asOfMs !== projection.atMs) return { status: 'pending', asOfMs: snap.asOfMs, problems: [] }
   const problems: string[] = []
-  const localActive = projection.incidents.filter((i) => i.status !== 'resolved')
+  // Camera facts only: the API's analytics never include staff actions, so a task an employee
+  // closed (Stage 8B.1) is compared by its camera state (no camera outcome yet = active).
+  const localActive = projection.incidents.filter((i) => i.endedAtMs === null)
   const apiActive = snap.incidents.incidents.filter((i) => i.active)
   if (localActive.length !== apiActive.length) {
     problems.push(`active incidents: replay ${localActive.length}, API ${apiActive.length}`)

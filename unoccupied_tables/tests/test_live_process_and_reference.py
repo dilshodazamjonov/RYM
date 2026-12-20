@@ -37,6 +37,11 @@ DILSHOD_ALLOWED_KEYS = frozenset(
         "confidence",
         "reason",
         "snapshot_path",
+        # Contract 1.1 timing fields
+        "arrival_ms",
+        "departure_ms",
+        "dirty_since_ms",
+        "clear_since_ms",
     }
 )
 
@@ -200,6 +205,9 @@ def test_auto_reference_from_quiet_video_and_live_process_end_to_end(tmp_path: P
     assert "emptied_dirty" in streamed_actions
     assert "needs_cleaning" in streamed_actions
     assert "cleaned" in streamed_actions
+    # Contract 1.1: exactly one "cleaned" and one "needs_cleaning" for the one incident.
+    assert streamed_actions.count("cleaned") == 1
+    assert streamed_actions.count("needs_cleaning") == 1
 
     # 5. Verify live_state.json, annotated.mp4, and offline analytics.json all exist & parse cleanly
     live_state = json.loads(live_state_p.read_text(encoding="utf-8"))
@@ -270,7 +278,11 @@ def test_disable_dirty_detection_config_and_runtime_override() -> None:
     assert sm_on.open_incident is not None
 
     emitted = sm_on.disable_dirty_status(10_000)
-    assert any(e.type == "cleaning_resolved" for e in emitted)
+    # Contract 1.1: switching monitoring off dismisses the incident; it is never a cleaning.
+    assert not any(e.type == "cleaning_resolved" for e in emitted)
+    dismissed = [e for e in emitted if e.type == "cleaning_dismissed"]
+    assert len(dismissed) == 1
+    assert dismissed[0].reason == "dirty_monitoring_disabled"
     assert sm_on.state == TableState.CLEAR
     assert sm_on.open_incident is None
     assert sm_on.cfg.enable_dirty_detection is False

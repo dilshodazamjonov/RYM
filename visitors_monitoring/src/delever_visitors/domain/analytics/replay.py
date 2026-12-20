@@ -19,9 +19,19 @@ recording or across a camera dropout out of completed-duration statistics.
 Cleaning incidents
 ------------------
 Keyed by `(camera_id, incident_id)` exactly as produced. `cleaning_opened` makes
-the incident active at its own `ts_ms` (no extra delay), `review_needed` moves it
-to review and `cleaning_resolved` closes it. Table states never open or close
-incidents: a clear or unknown state does not resolve anything.
+the incident active at its own `ts_ms` (no extra delay). It then ends exactly once
+(producer contract 1.1):
+
+* `cleaning_resolved` with reason `sustained_clear_verified` - camera-verified
+  clearance (`resolved`); any other reason is `unconfirmed` (ended, not verified);
+* `cleaning_dismissed`, or a legacy `cleaning_resolved` whose reason is a
+  dismissal reason - dirty monitoring was switched off (`dismissed`, never a
+  cleaning);
+* `review_needed` - guests sat down before clearing (`review`, ended; it needs a
+  person's review but no longer blocks the table).
+
+Any cleaning event after the end is kept out with a diagnostic. Table states never
+open or close incidents: a clear or unknown state does not resolve anything.
 
 Visitors
 --------
@@ -32,11 +42,13 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
-from delever_visitors.domain.analytics.inventory import CameraInventory
+from delever_visitors.domain.analytics.inventory import CameraInventory, InventoryTable
 from delever_visitors.domain.analytics.models import Diagnostic, IncidentStatus
 from delever_visitors.domain.event_batches import events_equivalent
 from delever_visitors.domain.events import (
+    DISMISSAL_REASONS,
     CashierVisitedEvent,
+    CleaningDismissedEvent,
     CleaningOpenedEvent,
     CleaningResolvedEvent,
     EnteredEvent,
@@ -46,6 +58,9 @@ from delever_visitors.domain.events import (
     ReviewNeededEvent,
     TableStateEvent,
     TrackLostEvent,
+    is_confirmed_clearance,
+    is_dismissal,
+    is_dismissal_state,
 )
 from delever_visitors.domain.queries import event_sort_key
 from delever_visitors.domain.tables import TableState
@@ -61,6 +76,30 @@ class StateSegment:
     state: TableState
     start_ms: int
     start_observed: bool
+    reason: str | None = None
+    # Contract 1.1, dirty segments after a departure: when the guests were last seen.
+    departure_ms: int | None = None
+    # Contract 1.1, occupied segments: start of the seated presence that confirmed them.
+    arrival_ms: int | None = None
+
+    @property
+    def is_dismissal(self) -> bool:
+        """A clear state that only means "dirty monitoring was switched off"."""
+        return self.reason in DISMISSAL_REASONS
+
+
+@dataclass(frozen=True, slots=True)
+class DirtyEpisode:
+    """The dirty episode an incident belongs to (dirty segments, possibly split by
+    `unknown` segments while the camera could not see the table)."""
+
+    classified_at_ms: int
+    classified_observed: bool
+    departure_ms: int | None
+    # The occupied segment right before the episode (unknown gaps skipped), if any.
+    occupied_since_ms: int | None = None
+    occupied_since_observed: bool | None = None
+    arrival_ms: int | None = None
 
 
 @dataclass(slots=True)
@@ -76,6 +115,11 @@ class TableTrack:
     latest_reason: str | None = None
     confidence: float | None = None
     location_issue: PotentialLocationIssueEvent | None = None
+    # Monitoring settings: the inventory's monitor_dirty, and when the producer
+    # reported dirty monitoring switched off at runtime (contract 1.1 / legacy reason).
+    monitor_dirty: bool = True
+    dirty_monitoring_disabled_at_ms: int | None = None
+    inventory_entry: InventoryTable | None = None
 
     @property
     def current(self) -> StateSegment | None:
@@ -95,6 +139,53 @@ class TableTrack:
             found = segment
         return found
 
+    def dirty_episode(self, ts_ms: int) -> DirtyEpisode | None:
+        """The dirty episode covering `ts_ms`, if the table is dirty (or unseen while
+        dirty) then.
+
+        Walks back over dirty and unknown segments to the first dirty one: a camera
+        dropout during the episode does not restart it. Returns None when the
+        covering segment is neither dirty nor an unknown gap inside a dirty episode.
+        """
+        index = -1
+        for i, segment in enumerate(self.segments):
+            if segment.start_ms > ts_ms:
+                break
+            index = i
+        first_dirty: StateSegment | None = None
+        while index >= 0:
+            segment = self.segments[index]
+            if segment.state is TableState.DIRTY:
+                first_dirty = segment
+            elif segment.state is not TableState.UNKNOWN:
+                break
+            index -= 1
+        if first_dirty is None:
+            return None
+        occupied = (
+            self.segments[index]
+            if index >= 0 and self.segments[index].state is TableState.OCCUPIED
+            else None
+        )
+        return DirtyEpisode(
+            classified_at_ms=first_dirty.start_ms,
+            classified_observed=first_dirty.start_observed,
+            departure_ms=first_dirty.departure_ms,
+            occupied_since_ms=occupied.start_ms if occupied else None,
+            occupied_since_observed=occupied.start_observed if occupied else None,
+            arrival_ms=occupied.arrival_ms if occupied else None,
+        )
+
+    def unknown_ms_between(self, start_ms: int, end_ms: int) -> int:
+        """Time in `unknown` within [start_ms, end_ms) (the camera could not see the table)."""
+        total = 0
+        for i, segment in enumerate(self.segments):
+            if segment.state is not TableState.UNKNOWN:
+                continue
+            seg_end = self.segments[i + 1].start_ms if i + 1 < len(self.segments) else end_ms
+            total += max(0, min(seg_end, end_ms) - max(segment.start_ms, start_ms))
+        return total
+
 
 @dataclass(slots=True)
 class IncidentTrack:
@@ -105,19 +196,34 @@ class IncidentTrack:
     opened: CleaningOpenedEvent | None = None
     review: ReviewNeededEvent | None = None
     resolved: CleaningResolvedEvent | None = None
+    # cleaning_resolved without the sustained_clear_verified reason (not a confirmation).
+    unconfirmed: CleaningResolvedEvent | None = None
+    # cleaning_dismissed, or a legacy cleaning_resolved with a dismissal reason.
+    dismissed: CleaningDismissedEvent | CleaningResolvedEvent | None = None
     codes: list[str] = field(default_factory=list)
 
     @property
     def status(self) -> IncidentStatus:
         if self.resolved is not None:
             return "resolved"
+        if self.dismissed is not None:
+            return "dismissed"
+        if self.unconfirmed is not None:
+            return "unconfirmed"
         if self.review is not None:
             return "review"
         return "open"
 
     @property
     def active(self) -> bool:
-        return self.resolved is None
+        """Only an open incident is active; every outcome ends it."""
+        return self.status == "open"
+
+    @property
+    def ending(
+        self,
+    ) -> CleaningResolvedEvent | CleaningDismissedEvent | ReviewNeededEvent | None:
+        return self.resolved or self.dismissed or self.unconfirmed or self.review
 
     def add_code(self, code: str) -> None:
         if code not in self.codes:
@@ -173,6 +279,8 @@ class Replay:
                     excluded=entry.excluded,
                     zone=entry.zone,
                     seat_count=entry.seat_count,
+                    monitor_dirty=entry.monitor_dirty,
+                    inventory_entry=entry,
                 )
 
     # --- Applying events -----------------------------------------------------------
@@ -198,7 +306,12 @@ class Replay:
         match event:
             case TableStateEvent():
                 self._apply_table_state(event)
-            case CleaningOpenedEvent() | ReviewNeededEvent() | CleaningResolvedEvent():
+            case (
+                CleaningOpenedEvent()
+                | ReviewNeededEvent()
+                | CleaningResolvedEvent()
+                | CleaningDismissedEvent()
+            ):
                 self._apply_incident(event)
             case EnteredEvent() | ExitedEvent() | CashierVisitedEvent() | TrackLostEvent():
                 self._apply_visitor(event)
@@ -231,13 +344,28 @@ class Replay:
             )
         if current is None or current.state is not event.state:
             observed = current is not None and current.state in RELIABLE_STATES
-            track.segments.append(StateSegment(event.state, event.ts_ms, observed))
+            track.segments.append(
+                StateSegment(
+                    event.state,
+                    event.ts_ms,
+                    observed,
+                    event.reason,
+                    event.departure_ms,
+                    event.arrival_ms,
+                )
+            )
+        if is_dismissal_state(event):
+            track.dirty_monitoring_disabled_at_ms = event.ts_ms
         track.latest_event_id = event.event_id
         track.latest_reason = event.reason
         track.confidence = event.confidence
 
     def _apply_incident(
-        self, event: CleaningOpenedEvent | ReviewNeededEvent | CleaningResolvedEvent
+        self,
+        event: CleaningOpenedEvent
+        | ReviewNeededEvent
+        | CleaningResolvedEvent
+        | CleaningDismissedEvent,
     ) -> None:
         key = (event.camera_id, event.incident_id)
         incident = self.incidents.get(key)
@@ -262,11 +390,24 @@ class Replay:
                 event_ids=[event.event_id],
             )
 
-        if incident.resolved is not None:
-            incident.add_code("event_after_resolution")
+        if is_dismissal(event):
+            self._table(
+                event.camera_id, event.table_id
+            ).dirty_monitoring_disabled_at_ms = event.ts_ms
+
+        if incident.status != "open":
+            code, word = {
+                "resolved": ("event_after_resolution", "resolved"),
+                "dismissed": ("event_after_dismissal", "dismissed (monitoring disabled)"),
+                "review": ("event_after_review", "ended by review_needed"),
+                "unconfirmed": ("event_after_resolution", "closed without confirmation"),
+            }[incident.status]
+            if isinstance(event, ReviewNeededEvent) and incident.status == "review":
+                code = "repeated_review_event"
+            incident.add_code(code)
             self._diagnose(
-                "event_after_resolution",
-                f"{event.type} after the incident was resolved; the incident stays resolved",
+                code,
+                f"{event.type} after the incident was {word}; the first outcome is kept",
                 camera_id=event.camera_id,
                 table_id=incident.table_id,
                 incident_id=event.incident_id,
@@ -279,16 +420,19 @@ class Replay:
                 if incident.opened is not None:
                     self._repeated(incident, "repeated_opening_event", event)
                     return
-                if incident.review is not None:
-                    incident.add_code("opening_after_review")
                 incident.opened = event
             case ReviewNeededEvent():
-                if incident.review is not None:
-                    self._repeated(incident, "repeated_review_event", event)
-                    return
                 incident.review = event
-            case CleaningResolvedEvent():
+            case CleaningResolvedEvent() if is_dismissal(event):
+                incident.add_code("legacy_dismissal_as_resolution")
+                incident.dismissed = event
+            case CleaningResolvedEvent() if is_confirmed_clearance(event):
                 incident.resolved = event
+            case CleaningResolvedEvent():
+                incident.add_code("resolution_without_confirmed_reason")
+                incident.unconfirmed = event
+            case CleaningDismissedEvent():
+                incident.dismissed = event
 
     def _repeated(self, incident: IncidentTrack, code: str, event: Event) -> None:
         incident.add_code(code)

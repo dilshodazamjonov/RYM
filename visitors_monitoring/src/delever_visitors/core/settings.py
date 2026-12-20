@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # table as not clear before a review request appears. Stored with each completion, so a
     # later change never rewrites earlier completions.
     cleaning_verification_grace_ms: int = Field(default=30_000, ge=0, le=3_600_000)
+    # Stage 8B.1 (MVP): the employee's "Mark as cleaned" closes the task. Camera verification
+    # after a completion (Stage 7/8B: pending, grace period, review when the camera still
+    # sees the table uncleared) is kept for future use behind this switch, off by default.
+    enable_camera_verification: bool = False
 
     # --- Recorded playback -------------------------------------------------------
     playback_speeds: tuple[PlaybackSpeed, ...] = (1.0, 2.0, 5.0, 10.0)

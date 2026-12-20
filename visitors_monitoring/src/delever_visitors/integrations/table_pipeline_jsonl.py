@@ -15,11 +15,13 @@ Adapter rules
 2. Required producer keys on every record: run_id, event_id, ts_ms, camera_id,
    type, table_id. `type` must be a table event type.
 3. Internal metadata is owned by this adapter: `schema_version` is set to the
-   current internal schema and `source` to `table_pipeline`. A producer record
-   that already carries either key is rejected rather than silently overridden.
+   current internal schema and `source` to `table_pipeline`. `producer_camera_id`
+   is set only by the importer's explicit camera alias. A producer record that
+   already carries any of these keys is rejected rather than silently overridden.
 4. Every producer value is preserved unchanged: event_id, run_id, camera_id,
    table_id, incident_id, ts_ms, state, prev_state, duration_ms, confidence,
-   reason and snapshot_path. No IDs are generated, no timestamps adjusted, no
+   reason, snapshot_path and the contract 1.1 timing fields departure_ms,
+   dirty_since_ms and clear_since_ms. No IDs are generated, no timestamps adjusted, no
    cleaning delay applied or recalculated, and snapshot files are not accessed.
 5. Unknown keys, duplicate keys and NaN/Infinity tokens are rejected so contract
    drift surfaces immediately with the offending line number.
@@ -47,7 +49,9 @@ from delever_visitors.domain.events import (
 )
 
 PRODUCER_REQUIRED_KEYS: Final = ("run_id", "event_id", "ts_ms", "camera_id", "type", "table_id")
-ADAPTER_OWNED_KEYS: Final = frozenset({"schema_version", "source"})
+ADAPTER_OWNED_KEYS: Final = frozenset(
+    {"schema_version", "source", "producer_camera_id", "producer_ts_ms"}
+)
 
 
 def _reject_constant(token: str) -> object:

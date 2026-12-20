@@ -221,9 +221,11 @@ print(len(ids))' "$1"
 
 # Is RUN fully imported? Its events match the file; streams and media are recorded when expected.
 run_complete() {
-  local run="$1" kind="$2" file="$3"
+  local run="$1" kind="$2" file="$3" src
   [ "$(psql_q "select count(*) from analysis_runs where run_id = '$run'")" = 1 ] || return 1
-  [ "$(psql_q "select count(*) from operational_events where run_id = '$run'")" = "$(distinct_events "$file")" ] || return 1
+  # A verified combined run (Stage 8B) also holds the other pipeline's events: count only this file's.
+  case "$kind" in table) src=table_pipeline ;; *) src=visitor_pipeline ;; esac
+  [ "$(psql_q "select count(*) from operational_events where run_id = '$run' and source = '$src'")" = "$(distinct_events "$file")" ] || return 1
   case "$kind" in
     streams*) [ "$(psql_q "select count(*) from visitor_stream_imports where run_id = '$run'")" -ge 1 ] || return 1 ;;
   esac

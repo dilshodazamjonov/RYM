@@ -191,7 +191,7 @@ Full rules: [docs/event_contracts.md](docs/event_contracts.md).
 ## Model integration requirements
 
 - **Visitors (Stage 3–4).** The pretrained YOLO person detector and ByteTrack produce `DetectionObservation` records: normalised `xyxy` boxes with a top-left origin, frame id, `ts_ms`, confidence, track id and model version. These feed crossing and zone logic.
-- **Tables (Stage 8).** Otabek's handoff bundle is `best.pt`, `data.yaml`, `inference.json`, `predict.py`, `requirements.txt`, `tables.json`, `sample.mp4`, `expected.jsonl` and `metrics.json`. We wrap his tested inference behind an adapter and check its class names against `TABLE_MODEL_LABELS`. Unknown classes raise an error instead of being read as clean tables.
+- **Tables (Stage 8B).** The table pipeline (`unoccupied_tables/`) runs outside this project and hands over contract 1.1 files. These are the events JSONL, a run manifest naming the recording (SHA-256, frame count, fps, frame size, `ts_convention: frame_index`) and its camera configuration (inventory, monitoring settings, normalised polygons). `cli.import_table_events --camera-config ... --manifest ...` validates camera, recording and inventory identity before storing anything. See [docs/table_contract.md](docs/table_contract.md). No model is loaded here, and `TABLE_MODEL_LABELS` remains for a future in-process adapter.
 - Detectors implement the `Detector[FrameT]` protocol in `domain/observations.py`. They load weights only when explicitly constructed, never on import.
 
 ## Local resources

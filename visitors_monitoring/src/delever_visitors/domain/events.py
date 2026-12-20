@@ -8,9 +8,32 @@ Families
 * Visitor events (visitor pipeline): entered, exited, cashier_visited, track_lost.
   A cashier visit never confirms a purchase; a lost track never implies a walkout.
 * Table events (table pipeline, Otabek): table_state, cleaning_opened,
-  cleaning_resolved, review_needed. Field optionality follows the producer
-  contract in unoccupied_tables/handoff/INTEGRATION_CONTRACT.md.
+  cleaning_resolved, review_needed and (producer contract 1.1)
+  cleaning_dismissed. Field optionality follows the producer contract in
+  unoccupied_tables/handoff/INTEGRATION_CONTRACT.md and docs/table_contract.md.
 * Analytics event: potential_location_issue.
+
+Cleaning outcomes (contract 1.1)
+--------------------------------
+An incident ends in exactly one of three ways:
+
+* `cleaning_resolved` with reason `sustained_clear_verified` - sustained visible
+  clearance confirmed by the camera. This is the only outcome that counts as camera
+  verification. A `cleaning_resolved` with any other (or no) reason is *unconfirmed*:
+  the producer closed the incident without stating the verified clearance rule, so
+  it ends the incident but is never reported as a camera confirmation.
+* `cleaning_dismissed` - dirty monitoring was switched off while the incident was
+  open. Nobody cleaned anything; it never counts as a cleaning or verification.
+  Producers older than 1.1 emitted this as `cleaning_resolved` with a reason in
+  `DISMISSAL_REASONS`; `is_dismissal` classifies both forms the same way.
+* `review_needed` - guests sat down before the table was visibly cleared. The
+  incident ends and needs a person to review it.
+
+Optional timing fields (contract 1.1, all run-timeline milliseconds, never after
+`ts_ms`): `departure_ms` on the `dirty` table_state that follows a departure,
+`dirty_since_ms` on every cleaning event (the producer's incident start) and
+`clear_since_ms` on `cleaning_resolved` (start of the sustained clear interval).
+Older producers omit them; consumers then report those instants as unknown.
 
 Time semantics
 --------------
@@ -67,7 +90,9 @@ EvidencePath = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 Count = Annotated[int, Strict(), Field(ge=0)]
 
 VisitorEventType = Literal["entered", "exited", "cashier_visited", "track_lost"]
-TableEventType = Literal["table_state", "cleaning_opened", "cleaning_resolved", "review_needed"]
+TableEventType = Literal[
+    "table_state", "cleaning_opened", "cleaning_resolved", "review_needed", "cleaning_dismissed"
+]
 AnalyticsEventType = Literal["potential_location_issue"]
 EventType = VisitorEventType | TableEventType | AnalyticsEventType
 
@@ -75,8 +100,21 @@ VISITOR_EVENT_TYPES: Final[frozenset[str]] = frozenset(
     {"entered", "exited", "cashier_visited", "track_lost"}
 )
 TABLE_EVENT_TYPES: Final[frozenset[str]] = frozenset(
-    {"table_state", "cleaning_opened", "cleaning_resolved", "review_needed"}
+    {"table_state", "cleaning_opened", "cleaning_resolved", "review_needed", "cleaning_dismissed"}
 )
+
+DISMISSAL_REASONS: Final[frozenset[str]] = frozenset(
+    {
+        # Contract 1.1 reason on cleaning_dismissed and on the paired table_state.
+        "dirty_monitoring_disabled",
+        # Producer before 1.1 (unoccupied_tables e128e89): emitted as cleaning_resolved.
+        "dirty_disabled_by_system",
+    }
+)
+"""Reasons meaning "dirty monitoring was switched off", never "the table was cleaned"."""
+
+CONFIRMED_CLEARANCE_REASON: Final = "sustained_clear_verified"
+"""The producer's sustained-visible-clearance rule; the only camera confirmation."""
 
 
 class EventSource(StrEnum):
@@ -152,31 +190,62 @@ class _TableEventBase(_EventBase):
     reason: Reason | None = None
     # Evidence reference as written by the producer; never opened by contracts.
     snapshot_path: EvidencePath | None = None
+    # Set only by the importer when an explicit camera alias mapped a legacy producer
+    # camera id (e.g. "cam_g421") to the canonical one; producers never send it.
+    producer_camera_id: Identifier | None = None
+    # Set only by the importer's verified legacy-timeline correction (pre-1.1 producer,
+    # OpenCV POS_MSEC two frames late): the producer's original ts_ms.
+    producer_ts_ms: TimestampMs | None = None
+
+    def _not_after_ts(self, name: str, value: int | None) -> None:
+        if value is not None and value > self.ts_ms:
+            raise ValueError(f"{name} ({value}) must not be later than ts_ms ({self.ts_ms})")
 
 
 class TableStateEvent(_TableEventBase):
     type: Literal["table_state"] = "table_state"
     state: TableState
     prev_state: TableState | None = None
+    # Contract 1.1, dirty states after a departure only: when the last seated guest
+    # was last seen (the start of the producer's absence grace period).
+    departure_ms: TimestampMs | None = None
+    # Contract 1.1, occupied states only: start of the sustained seated presence that
+    # confirmed the occupancy (the producer decides occupied_enter_ms later).
+    arrival_ms: TimestampMs | None = None
 
     @model_validator(mode="after")
     def check_transition(self) -> Self:
         if self.prev_state is not None and self.prev_state == self.state:
             raise ValueError("prev_state must differ from state for a table_state transition")
+        if self.departure_ms is not None and self.state is not TableState.DIRTY:
+            raise ValueError("departure_ms is only allowed on a dirty table_state")
+        if self.arrival_ms is not None and self.state is not TableState.OCCUPIED:
+            raise ValueError("arrival_ms is only allowed on an occupied table_state")
+        self._not_after_ts("departure_ms", self.departure_ms)
+        self._not_after_ts("arrival_ms", self.arrival_ms)
         return self
 
 
 class _CleaningEventBase(_TableEventBase):
-    # Shared by opened / resolved / review_needed events of one incident.
+    # Shared by opened / resolved / review_needed / dismissed events of one incident.
     incident_id: Identifier
     duration_ms: DurationMs | None = None
+    # Contract 1.1: the producer's incident start (guest departure, or the first
+    # observation of items on a table nobody sat at).
+    dirty_since_ms: TimestampMs | None = None
+
+    @model_validator(mode="after")
+    def check_dirty_since(self) -> Self:
+        self._not_after_ts("dirty_since_ms", self.dirty_since_ms)
+        return self
 
 
 class CleaningOpenedEvent(_CleaningEventBase):
     """Producer opened a cleaning incident after its own alert delay.
 
-    `duration_ms` is the observed dirty time when the incident opened. The
-    application must not apply a second delay to this event.
+    `duration_ms` is the *observed* dirty time when the incident opened: time the
+    camera could not see the table is not counted. The application must not apply a
+    second delay to this event.
     """
 
     type: Literal["cleaning_opened"] = "cleaning_opened"
@@ -184,16 +253,50 @@ class CleaningOpenedEvent(_CleaningEventBase):
 
 
 class CleaningResolvedEvent(_CleaningEventBase):
-    """Sustained visible clearing confirmed; `duration_ms` is the total delay."""
+    """Sustained visible clearance confirmed by the camera.
+
+    `ts_ms` is when the producer *confirmed* the clearance; the clear surface was
+    first seen at `clear_since_ms` (contract 1.1). `duration_ms` is
+    `clear_since_ms - dirty_since_ms`: wall time on the run timeline, including any
+    time the camera could not see the table. It is not hands-on cleaning time.
+
+    A legacy event whose reason is in `DISMISSAL_REASONS` is a dismissal, not a
+    clearance (see `is_dismissal`).
+    """
 
     type: Literal["cleaning_resolved"] = "cleaning_resolved"
     duration_ms: DurationMs
+    clear_since_ms: TimestampMs | None = None
+
+    @model_validator(mode="after")
+    def check_clear_since(self) -> Self:
+        self._not_after_ts("clear_since_ms", self.clear_since_ms)
+        if (
+            self.clear_since_ms is not None
+            and self.dirty_since_ms is not None
+            and self.clear_since_ms < self.dirty_since_ms
+        ):
+            raise ValueError("clear_since_ms must not be earlier than dirty_since_ms")
+        return self
 
 
 class ReviewNeededEvent(_CleaningEventBase):
-    """Table reoccupied before visible clearing; the incident needs review."""
+    """Guests sat down before the table was visibly cleared; the incident ends here.
+
+    `duration_ms` (optional) is `ts_ms - dirty_since_ms`.
+    """
 
     type: Literal["review_needed"] = "review_needed"
+
+
+class CleaningDismissedEvent(_CleaningEventBase):
+    """Contract 1.1: dirty monitoring was switched off while the incident was open.
+
+    Ends the incident without any cleaning. `duration_ms` is `ts_ms - dirty_since_ms`.
+    """
+
+    type: Literal["cleaning_dismissed"] = "cleaning_dismissed"
+    duration_ms: DurationMs
 
 
 # --- Analytics events ---------------------------------------------------------
@@ -233,7 +336,11 @@ VisitorEvent = Annotated[
     Field(discriminator="type"),
 ]
 TableEvent = Annotated[
-    TableStateEvent | CleaningOpenedEvent | CleaningResolvedEvent | ReviewNeededEvent,
+    TableStateEvent
+    | CleaningOpenedEvent
+    | CleaningResolvedEvent
+    | ReviewNeededEvent
+    | CleaningDismissedEvent,
     Field(discriminator="type"),
 ]
 Event = Annotated[
@@ -245,9 +352,33 @@ Event = Annotated[
     | CleaningOpenedEvent
     | CleaningResolvedEvent
     | ReviewNeededEvent
+    | CleaningDismissedEvent
     | PotentialLocationIssueEvent,
     Field(discriminator="type"),
 ]
+
+CleaningEvent = (
+    CleaningOpenedEvent | CleaningResolvedEvent | ReviewNeededEvent | CleaningDismissedEvent
+)
+
+
+def is_dismissal(event: object) -> bool:
+    """True for a dismissal in either form: `cleaning_dismissed`, or a legacy
+    `cleaning_resolved` whose reason says dirty monitoring was switched off."""
+    if isinstance(event, CleaningDismissedEvent):
+        return True
+    return isinstance(event, CleaningResolvedEvent) and event.reason in DISMISSAL_REASONS
+
+
+def is_confirmed_clearance(event: object) -> bool:
+    """A camera-confirmed clearance: cleaning_resolved with reason sustained_clear_verified."""
+    return isinstance(event, CleaningResolvedEvent) and event.reason == CONFIRMED_CLEARANCE_REASON
+
+
+def is_dismissal_state(event: object) -> bool:
+    """A `table_state` produced by switching dirty monitoring off (not a clearance)."""
+    return isinstance(event, TableStateEvent) and event.reason in DISMISSAL_REASONS
+
 
 EVENT_ADAPTER: Final[TypeAdapter[Event]] = TypeAdapter(Event)
 TABLE_EVENT_ADAPTER: Final[TypeAdapter[TableEvent]] = TypeAdapter(TableEvent)

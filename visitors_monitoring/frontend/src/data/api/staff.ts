@@ -14,7 +14,24 @@ export type StaffStatus =
   | 'staff_completed'
   | 'verification_review'
   | 'resolved'
-export type VerificationStatus = 'not_completed' | 'pending' | 'verified' | 'review_required' | 'unavailable' | 'camera_only'
+  | 'reoccupied'
+  | 'dismissed'
+  | 'unconfirmed'
+  /** Stage 8B.1 MVP: marked cleaned by the employee; the task is closed. */
+  | 'completed'
+  /** Stage 8B.1: an alert for a visit already marked cleaned; not a task. */
+  | 'repeat_alert'
+export type VerificationStatus =
+  | 'not_completed'
+  | 'pending'
+  | 'verified'
+  | 'review_required'
+  | 'unavailable'
+  | 'camera_only'
+  | 'monitoring_disabled'
+  | 'reoccupied'
+  | 'not_confirmed'
+  | 'not_required'
 
 export interface ReplaySession {
   session_id: string
@@ -73,9 +90,24 @@ export interface DurationStats {
   max_ms: number | null
 }
 
-/** Stage 7 manager summary for one replay session at the board instant. */
+/** Stage 8B.1: staff completions per unverified demo actor. */
+export interface ActorCompletions {
+  actor_id: string
+  actor_verified: boolean
+  completed: number
+  claim_to_completion: DurationStats
+  alert_to_completion: DurationStats
+}
+
+/** Stage 7 manager summary for one replay session at the board instant (8B.1 fields optional). */
 export interface WorkflowSummary {
   as_of_ms: number
+  camera_verification_enabled?: boolean
+  completed?: number
+  closed_by_camera?: number
+  repeat_alerts?: number
+  alert_to_completion?: DurationStats
+  completions_by_actor?: ActorCompletions[]
   verification_grace_ms: number
   alerts_opened: number
   outstanding: number
@@ -102,6 +134,8 @@ export interface BoardIncident {
   staff_review: StaffReview | null
   completion?: Completion | null
   verification?: Verification
+  /** Stage 8B.1: the earlier completion this repeat alert belongs to. */
+  repeat_of?: { incident_id: string; action_id: string; actor_id: string; actor_verified: boolean; completed_at_ms: number } | null
   visible_actions: number
   hidden_later_actions: number
 }
@@ -115,6 +149,8 @@ export interface StaffBoard {
   /** Stage 7 (absent on an older API, which cannot store completions). */
   active_assignments?: { actor_id: string; incident_id: string; camera_id: string; table_id: string; since_ms: number }[]
   workflow?: WorkflowSummary
+  /** Stage 8B.1 (absent on an older API, which always verified completions by camera). */
+  camera_verification_enabled?: boolean
   actor_note: string
 }
 
@@ -186,6 +222,20 @@ export async function probeStaffSupport(runId: string, opts: ApiOptions = {}): P
     return true
   } catch (e) {
     if (e instanceof ApiError && e.kind === 'http' && e.status === 404 && e.code !== 'run_not_found') return false
+    throw e
+  }
+}
+
+/**
+ * Stage 8B.1: does this API verify completions by camera? null when the API does not say (an
+ * API before 8B.1, or the 5B.2 routes off): the browser then keeps its own default.
+ */
+export async function fetchCameraVerification(runId: string, opts: ApiOptions = {}): Promise<boolean | null> {
+  try {
+    const body = await call('GET', `${runPath(runId)}/cleaning-workflow`, null, opts)
+    return isObject(body) && typeof body.camera_verification_enabled === 'boolean' ? body.camera_verification_enabled : null
+  } catch (e) {
+    if (e instanceof ApiError && e.kind === 'http' && e.status === 404) return null
     throw e
   }
 }
@@ -262,9 +312,22 @@ export function actionErrorMessage(e: unknown): string {
     const at = details && typeof details.resolved_at_ms === 'number' ? ` at ${clock(details.resolved_at_ms)}` : ''
     return `The camera already confirmed this table clear${at}. The task is closed; nothing to mark.`
   }
+  if (reason === 'monitoring_disabled') {
+    const at = details && typeof details.ended_at_ms === 'number' ? ` at ${clock(details.ended_at_ms)}` : ''
+    return `Dirty monitoring was switched off for this table${at}. The request is closed without cleaning; nothing to mark.`
+  }
+  if (reason === 'reoccupied') {
+    const at = details && typeof details.ended_at_ms === 'number' ? ` at ${clock(details.ended_at_ms)}` : ''
+    return `Guests sat down${at} before the table was cleared. The request ended and needs a manager's review.`
+  }
+  if (reason === 'closed_unconfirmed') return 'The table pipeline closed this request without confirming a clear table. It needs a manager\'s review.'
   if (reason === 'not_assigned') return 'Take the task first; only an assigned task can be marked cleaned.'
   if (reason === 'not_assignee') return `Assigned to ${who ?? 'another staff member'}; only they can mark it cleaned.`
-  if (reason === 'already_completed') return `Already marked cleaned${who ? ` by ${who}` : ''}.`
+  if (reason === 'already_completed') return `Already marked cleaned${who ? ` by ${who}` : ''}. The task is closed.`
+  if (reason === 'repeat_alert') {
+    const at = details && typeof details.completed_at_ms === 'number' ? ` at ${clock(details.completed_at_ms)}` : ''
+    return `This table was already marked cleaned${who ? ` by ${who}` : ''}${at} and nobody sat down since. This alert repeats the same visit.`
+  }
   if (reason === 'out_of_order') return 'A later action exists in this session. Start a clean session to replay from earlier.'
   if (e.code === 'idempotency_conflict') return 'This retry differs from the original request; it was not stored.'
   if (e.code === 'replay_session_not_found') return 'This shared session no longer exists. Start or join another one.'

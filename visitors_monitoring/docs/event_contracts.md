@@ -23,12 +23,22 @@ Identifiers are non-empty strings without whitespace (≤ 256 characters). UUIDs
 | Type | Source | Required | Optional |
 | --- | --- | --- | --- |
 | `entered`, `exited`, `cashier_visited`, `track_lost` | `visitor_pipeline` | `track_id` | `zone_id` |
-| `table_state` | `table_pipeline` | `table_id`, `state` | `prev_state` (must differ from `state`), `reason`, `snapshot_path` |
-| `cleaning_opened`, `cleaning_resolved` | `table_pipeline` | `table_id`, `incident_id`, `duration_ms` | `reason`, `snapshot_path` |
-| `review_needed` | `table_pipeline` | `table_id`, `incident_id` | `duration_ms`, `reason`, `snapshot_path` |
+| `table_state` | `table_pipeline` | `table_id`, `state` | `prev_state` (must differ from `state`), `reason`, `snapshot_path`, `departure_ms` (1.1, dirty only) |
+| `cleaning_opened` | `table_pipeline` | `table_id`, `incident_id`, `duration_ms` | `reason`, `snapshot_path`, `dirty_since_ms` (1.1) |
+| `cleaning_resolved` | `table_pipeline` | `table_id`, `incident_id`, `duration_ms` | `reason`, `snapshot_path`, `dirty_since_ms`, `clear_since_ms` (1.1) |
+| `review_needed` | `table_pipeline` | `table_id`, `incident_id` | `duration_ms`, `reason`, `snapshot_path`, `dirty_since_ms` (1.1) |
+| `cleaning_dismissed` (1.1) | `table_pipeline` | `table_id`, `incident_id`, `duration_ms` | `reason`, `snapshot_path`, `dirty_since_ms` |
 | `potential_location_issue` | `analytics` (default) or `table_pipeline` | `table_id`, `opportunity_count` ≥ 1, `selection_count` ≥ 0 and ≤ opportunities | `reason` |
 
 Requiring `duration_ms` on opened/resolved events follows Otabek's `INTEGRATION_CONTRACT.md`, where both events "include" it. The older README example without `duration_ms` is therefore not accepted.
+
+Table events may also carry `producer_camera_id`. Only the importer sets it, when an explicit `--camera-alias` maps a legacy producer camera id such as `cam_g421` to `G421`.
+
+**Stage 8B (producer contract 1.1):** incident outcomes, the timing fields, camera and recording identity and the metric definitions are specified in [table_contract.md](table_contract.md). In short:
+
+- `cleaning_resolved` is the only camera-verified clearance.
+- `cleaning_dismissed` means monitoring was switched off. So does a legacy `cleaning_resolved` with reason `dirty_disabled_by_system`. Neither is ever a cleaning.
+- `review_needed` ends the incident.
 
 Interpretation limits:
 
@@ -72,10 +82,10 @@ High-frequency per-frame detections use `DetectionObservation` (`domain/observat
 
 1. One JSON object per non-blank line. The file is read as UTF-8 and a leading BOM is tolerated.
 2. Every record needs `run_id`, `event_id`, `ts_ms`, `camera_id`, `type` and `table_id`. `type` must be a table event type.
-3. The adapter sets `schema_version` to the current version and `source` to `table_pipeline`. A record that already carries either field is rejected.
+3. The adapter sets `schema_version` to the current version and `source` to `table_pipeline`. A record that already carries either field, or `producer_camera_id`, is rejected.
 4. All producer values are kept unchanged. The adapter generates no IDs, shifts no timestamps, applies or recomputes no cleaning delay and does not open snapshot files.
 5. The adapter rejects unknown fields, duplicate keys and `NaN`/`Infinity`. Errors name the source and line (`file:line: detail`) and do not echo record values.
 
 ### Cleaning delay discrepancy
 
-Our default `cleaning_alert_delay_ms` is **30 000 ms**, the intended demo value. Otabek's `configs/sample_camera_hall.json` uses **60 000 ms**, and his sample `cleaning_opened` carries `duration_ms: 60000`. The producer owns its timer: a received `cleaning_opened` is final, and the application never applies a second delay. Our setting applies only to incidents the application might derive itself. Agree on the demo value with Otabek before Stage 8.
+Our default `cleaning_alert_delay_ms` is **30 000 ms**, the intended demo value. Otabek's `configs/sample_camera_hall.json` uses **60 000 ms**, and his sample `cleaning_opened` carries `duration_ms: 60000`. The producer owns its timer: a received `cleaning_opened` is final, and the application never applies a second delay. Our setting applies only to incidents the application might derive itself. The G421 configurations use 60 000 ms as well (Stage 8B did not change any producer threshold).

@@ -6,8 +6,12 @@
  *    (grace 30 s), camera verification 119 s, rewind, reload, Manager figures.
  *  - syn_s7_workflow (SYNTHETIC fixture, tests/fixtures/stage7): camera dropout after the
  *    alert (verification unavailable) and camera confirmation before staff completion.
- *  - Café D (real Stage 4C export): Traffic is the default view, the counter count is on the
- *    map and equals the API, Time spent marks the counter as partly out of view.
+ *  - Café D (real Stage 4C export): the counter count is on the map and equals the API, Visits
+ *    by area matches the API, Time spent (the default since 8D) marks the counter as partly out of view.
+ *
+ * Stage 8B.1: camera verification after a completion is now behind
+ * DELEVER_VISITORS_ENABLE_CAMERA_VERIFICATION (off by default), so run this suite against an
+ * API started with that switch on. The MVP default is covered by stage8b1.spec.ts.
  */
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test'
 
@@ -99,7 +103,7 @@ test('complete T04 workflow in the 40/60 Replay and on Staff, two browsers', asy
   a.page.on('request', (r) => r.method() === 'POST' && r.url().includes('/actions') && posts.push(r.postData() ?? ''))
   await task(a.page, 'T04').getByTestId('mark-cleaned').dblclick()
   await expect(a.page.getByTestId('action-notice')).toContainText('marked cleaned by staff-alpha')
-  await expect(task(a.page, 'T04')).toHaveAttribute('data-status', 'completed')
+  await expect(task(a.page, 'T04')).toHaveAttribute('data-status', 'awaiting_verification')
   await expect(task(a.page, 'T04').getByTestId('verification-note')).toHaveAttribute('data-verification', 'pending')
   expect(posts.filter((p) => p.includes('staff_completed'))).toHaveLength(1)
   const b85 = await board(request, session, 85000)
@@ -110,7 +114,7 @@ test('complete T04 workflow in the 40/60 Replay and on Staff, two browsers', asy
 
   // B at 100 s: completed, waiting for the camera; steps show both sources.
   await openAt(b.page, 100000, 'staff', session)
-  await expect(task(b.page, 'T04')).toHaveAttribute('data-status', 'completed')
+  await expect(task(b.page, 'T04')).toHaveAttribute('data-status', 'awaiting_verification')
   await expand(b.page, 'T04')
   const steps = task(b.page, 'T04').getByTestId('workflow-steps')
   await expect(steps.locator('[data-step="completed"]')).toHaveAttribute('data-state', 'done')
@@ -121,7 +125,7 @@ test('complete T04 workflow in the 40/60 Replay and on Staff, two browsers', asy
   // 115 s: the camera still reports dirty after the 30 s grace period -> review.
   await openAt(b.page, 115000, 'staff', session)
   await expect(task(b.page, 'T04')).toHaveAttribute('data-status', 'verify_review')
-  await expect(task(b.page, 'T04').getByTestId('task-label')).toContainText('Review: camera still sees it uncleared')
+  await expect(task(b.page, 'T04').getByTestId('task-label')).toContainText('Needs review · camera still sees it uncleared')
   expect((await incidentState(request, session, 115000)).staff_status).toBe('verification_review')
   await quiet(b.page)
   await b.page.screenshot({ path: `${SHOTS}/03_staff_review_115s_bravo.png` })
@@ -146,7 +150,7 @@ test('complete T04 workflow in the 40/60 Replay and on Staff, two browsers', asy
   // Reopen without ?session=: this browser restores its session and sees the stored completion.
   await openAt(b.page, 100000, 'staff')
   await expect(b.page.getByTestId('shared-session').first()).toHaveAttribute('data-session', session, { timeout: 10_000 })
-  await expect(task(b.page, 'T04')).toHaveAttribute('data-status', 'completed', { timeout: 10_000 })
+  await expect(task(b.page, 'T04')).toHaveAttribute('data-status', 'awaiting_verification', { timeout: 10_000 })
 
   // Manager in the same session at 119 s.
   await openAt(b.page, 119000, 'manager', session)
@@ -181,7 +185,7 @@ test('two browsers press Mark as cleaned at once: one completion, the other is t
   await Promise.all([task(a.page, 'T04').getByTestId('mark-cleaned').click(), task(b.page, 'T04').getByTestId('mark-cleaned').click()])
   const st = await incidentState(request, session, 90000)
   expect(st.history.filter((h: Json) => h.action_type === 'staff_completed')).toHaveLength(1)
-  for (const c of [a, b]) await expect(task(c.page, 'T04')).toHaveAttribute('data-status', 'completed', { timeout: 10_000 })
+  for (const c of [a, b]) await expect(task(c.page, 'T04')).toHaveAttribute('data-status', 'awaiting_verification', { timeout: 10_000 })
   const texts = [await a.page.getByTestId('action-notice').count(), await b.page.getByTestId('action-error').count(), await a.page.getByTestId('action-error').count(), await b.page.getByTestId('action-notice').count()]
   expect(texts.reduce((x, y) => x + y, 0)).toBeGreaterThanOrEqual(1)
   for (const c of [a, b]) expect(c.errors.filter((e) => !e.includes('409'))).toEqual([])
@@ -210,7 +214,7 @@ test('a lost Mark as cleaned is retried with the same key and stored once', asyn
   const posted: string[] = []
   a.page.on('request', (r) => r.method() === 'POST' && r.url().includes('/actions') && posted.push(JSON.parse(r.postData() ?? '{}').idempotency_key))
   await a.page.getByRole('button', { name: 'Retry same action' }).click()
-  await expect(task(a.page, 'T04')).toHaveAttribute('data-status', 'completed', { timeout: 10_000 })
+  await expect(task(a.page, 'T04')).toHaveAttribute('data-status', 'awaiting_verification', { timeout: 10_000 })
   expect(posted).toEqual([keys[0]])
   const st = await incidentState(request, session, 90000)
   expect(st.history.map((h: Json) => h.action_type)).toEqual(['acknowledge', 'staff_completed'])
@@ -238,7 +242,7 @@ test('camera resolution that wins the race is explained, not shown as a failure'
   await a.ctx.close()
 })
 
-test('synthetic coverage cases: dropout keeps the manual completion, camera-first closes alone', async ({ browser, request }) => {
+test('synthetic coverage cases: dropout keeps the manual completion; a non-sustained closing is not a confirmation', async ({ browser, request }) => {
   const a = await newClient(browser, 'staff-alpha')
   await openAt(a.page, 60000, 'staff', undefined, SYN)
   await expect(a.page.getByText(/Synthetic/).first()).toBeVisible()
@@ -253,11 +257,11 @@ test('synthetic coverage cases: dropout keeps the manual completion, camera-firs
   for (const t of ['T21', 'T23']) {
     await expand(a.page, t)
     await task(a.page, t).getByTestId('mark-cleaned').click()
-    await expect(task(a.page, t)).toHaveAttribute('data-status', /completed|verify_review/)
+    await expect(task(a.page, t)).toHaveAttribute('data-status', /awaiting_verification|verify_review/)
   }
   await openAt(a.page, 170000, 'staff', session, SYN)
   await expand(a.page, 'T21')
-  await expect(task(a.page, 'T21')).toHaveAttribute('data-status', 'completed')
+  await expect(task(a.page, 'T21')).toHaveAttribute('data-status', 'awaiting_verification')
   await expect(task(a.page, 'T21').getByTestId('verification-note')).toContainText('Verification unavailable')
   await expect(task(a.page, 'T23')).toHaveAttribute('data-status', 'verify_review')
   await quiet(a.page)
@@ -265,15 +269,25 @@ test('synthetic coverage cases: dropout keeps the manual completion, camera-firs
   const b = await board(request, session, 170000, SYN)
   const by = Object.fromEntries((b.incidents as Json[]).map((r) => [r.incident.table_id, r]))
   expect(by.T21.verification.status).toBe('unavailable')
-  expect(by.T22.verification.status).toBe('camera_only')
+  // Stage 8B: the synthetic T22 closes with reason synthetic_clear_verified, not the producer's
+  // sustained_clear_verified, so it ends without a camera confirmation and needs review.
+  expect(by.T22.verification.status).toBe('not_confirmed')
+  expect(by.T22.staff_status).toBe('unconfirmed')
   expect(by.T23.verification.status).toBe('review_required')
-  expect(b.workflow).toMatchObject({ requiring_review: 1, verification_unavailable: 1, completions: { staff_completed: 2, camera_only: 1, staff_only_unverified: 2 } })
-  // T22 was closed by the camera at 90 s: no Mark as cleaned is offered.
+  expect(b.workflow).toMatchObject({
+    requiring_review: 2,
+    unconfirmed: 1,
+    verification_unavailable: 1,
+    completions: { staff_completed: 2, camera_only: 0, staff_only_unverified: 2 },
+  })
+  // T22 ended at 90 s: no Mark as cleaned is offered, and it is not shown as cleared.
   await a.page.getByRole('tab', { name: /History/ }).click()
   await expand(a.page, 'T22')
+  await expect(task(a.page, 'T22')).toHaveAttribute('data-status', 'unconfirmed')
   await expect(task(a.page, 'T22').getByTestId('mark-cleaned')).toHaveCount(0)
-  await expect(task(a.page, 'T22').locator('[data-step="completed"]')).toContainText('camera closed it first')
+  await expect(task(a.page, 'T22').locator('[data-step="completed"]')).toContainText('the request ended')
   await a.page.goto(`/?source=api&run=${SYN}&camera=hall&session=${session}&t=170000&autoplay=0#/manager`)
+  await expect(a.page.getByTestId('wf-review')).toContainText('1 closed without camera confirmation')
   await expect(a.page.getByTestId('wf-review')).toContainText('1 cannot be verified by camera')
   await quiet(a.page)
   await a.page.screenshot({ path: `${SHOTS}/07_synthetic_manager_170s.png`, fullPage: true })
@@ -313,7 +327,7 @@ test('Staff Mark as cleaned on a phone', async ({ browser }) => {
   expect(box!.width).toBeGreaterThan(390 * 0.7) // full card width on a 390 px phone
   await a.page.screenshot({ path: `${SHOTS}/08_phone_mark_cleaned_80s.png`, fullPage: true })
   await button.click()
-  await expect(task(a.page, 'T04')).toHaveAttribute('data-status', 'completed')
+  await expect(task(a.page, 'T04')).toHaveAttribute('data-status', 'awaiting_verification')
   await a.ctx.close()
 })
 
@@ -322,8 +336,8 @@ test.describe('café D heatmap redesign', () => {
     return api(request, `/api/v1/runs/${D}/analytics/journeys?camera_id=G421${asOf === undefined ? '' : `&as_of_ms=${asOf}`}`)
   }
 
-  test('Traffic is the default and the counter count on the map equals the API', async ({ page, request }) => {
-    await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
+  test('Visits by area: the counter count on the map equals the API', async ({ page, request }) => {
+    await page.goto(`/?source=api&run=${D}&camera=G421&layer=traffic#/manager`)
     const map = page.getByTestId('cafe-map')
     await expect(map).toHaveAttribute('data-layer', 'traffic')
     const j = await journeys(request)
@@ -344,7 +358,7 @@ test.describe('café D heatmap redesign', () => {
 
   test('Time spent keeps the API mass, masks the counter and marks it partly out of view', async ({ page, request }) => {
     await page.goto(`/?source=api&run=${D}&camera=G421&layer=time#/manager`)
-    const field = page.getByTestId('heat-field')
+    const field = page.getByTestId('heat-cells')
     await expect(field).toBeVisible()
     const heat = await api(request, `/api/v1/runs/${D}/analytics/heatmap?camera_id=G421`)
     await expect(field).toHaveAttribute('data-total', String(heat.total_person_seconds))
@@ -353,6 +367,7 @@ test.describe('café D heatmap redesign', () => {
     await expect(page.getByTestId('zone-row-counter')).toHaveAttribute('data-coverage', 'partial')
     await expect(page.getByTestId('zone-row-tables')).toHaveAttribute('data-coverage', 'full')
     await expect(page.getByTestId('map-counter-visits')).toHaveText('11')
+    await expect(page.getByTestId('partial-coverage-legend')).toHaveText('Partly out of view')
     await page.getByTestId('zone-row-counter').click()
     await expect(page.getByTestId('zone-detail')).toContainText('cuts people off at the frame edge')
     await quiet(page)
@@ -381,6 +396,8 @@ test.describe('café D heatmap redesign', () => {
     await page.goto(`/?source=api&run=${D}&camera=G421&layer=heatmap#/manager`)
     await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'time')
     await page.getByTestId('layer-traffic').click()
+    expect(new URL(page.url()).searchParams.get('layer')).toBe('traffic')
+    await page.getByTestId('layer-time').click()
     expect(new URL(page.url()).searchParams.get('layer')).toBeNull()
   })
 

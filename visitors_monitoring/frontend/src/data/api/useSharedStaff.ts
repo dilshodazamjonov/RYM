@@ -5,6 +5,7 @@ import { ApiError } from './client'
 import {
   actionErrorMessage,
   fetchBoard,
+  fetchCameraVerification,
   joinSession,
   postAction,
   probeStaffSupport,
@@ -47,6 +48,8 @@ export interface SharedStaff {
    * on an older API (the button is then shown as unavailable, never as a local fake).
    */
   completionSupported: boolean | null
+  /** Stage 8B.1: the API's camera-verification setting (null: unknown, keep the browser default). */
+  apiCameraVerification: boolean | null
   submit: (incidentId: string, actionType: StaffActionType, recordingTsMs: number) => Promise<void>
   retry: (incidentId: string) => Promise<void>
   refresh: () => void
@@ -99,6 +102,7 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
     return fresh
   })
   const [board, setBoard] = useState<StaffBoard | null>(null)
+  const [apiVerification, setApiVerification] = useState<{ runId: string; value: boolean | null } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
   const [pending, setPending] = useState<Record<string, PendingAction>>({})
   const [notice, setNotice] = useState<Record<string, string>>({})
@@ -134,6 +138,20 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
       })
     return () => controller.abort()
   }, [enabled, runId])
+
+  // Stage 8B.1: follow the API's camera-verification setting even before a session exists.
+  useEffect(() => {
+    if (support !== 'supported' || !runId) return
+    const controller = new AbortController()
+    fetchCameraVerification(runId, { signal: controller.signal })
+      .then((value) => {
+        if (!controller.signal.aborted) setApiVerification({ runId, value })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setApiVerification({ runId, value: null })
+      })
+    return () => controller.abort()
+  }, [support, runId])
 
   // Restore the session for this run: URL first, then this browser's last session.
   useEffect(() => {
@@ -178,7 +196,7 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
     if (!runId) return
     setSessionState('joining')
     try {
-      const res = await startSession(runId, `RYM demo ${new Date().toISOString().slice(0, 16)}`)
+      const res = await startSession(runId, `RYM session ${new Date().toISOString().slice(0, 16)}`)
       setBoard(null)
       setPending({})
       setNotice({})
@@ -308,7 +326,9 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
             : actionType === 'acknowledge'
               ? `Stored: taken by ${res.action.actor_id}.`
               : actionType === 'staff_completed'
-                ? `Stored: marked cleaned by ${res.action.actor_id}. Your assignment is closed; the camera check continues.`
+                ? res.state.staff_status === 'staff_completed' || res.state.staff_status === 'verification_review'
+                  ? `Stored: marked cleaned by ${res.action.actor_id}. Your assignment is closed; the camera check continues.`
+                  : `Stored: marked cleaned by ${res.action.actor_id}. The task is completed.`
                 : `Stored: review requested by ${res.action.actor_id}.`,
         }))
       } catch (e) {
@@ -388,6 +408,7 @@ export function useSharedStaff({ enabled, runId, cameraId, atMs, playing, viewKe
     board: visibleBoard,
     boardError,
     completionSupported: board ? supportsCompletion(board) : null,
+    apiCameraVerification: support === 'supported' && apiVerification?.runId === runId ? apiVerification.value : null,
     actions,
     pending,
     notice,

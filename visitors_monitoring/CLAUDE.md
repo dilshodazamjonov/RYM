@@ -81,9 +81,11 @@ Python 3.12.14 with uv (project-local `.venv`). FastAPI, Pydantic v2, pydantic-s
 
 ## Event compatibility (critical)
 
-- Otabek's JSONL format (`unoccupied_tables/handoff/INTEGRATION_CONTRACT.md`) is fixed. Do not ask him to change it.
+- Otabek's JSONL format is contract 1.1 (Stage 8B, user-authorised; `unoccupied_tables/handoff/INTEGRATION_CONTRACT.md`, `docs/table_contract.md`). Only `cleaning_resolved` with reason `sustained_clear_verified` is camera-verified clearance; any other reason is `unconfirmed`. `cleaning_dismissed`, or a legacy `cleaning_resolved` with reason `dirty_disabled_by_system`, is never a cleaning. `review_needed` ends the incident. Change the contract only together with Otabek and keep older files importable.
+- Stage 8B.1 (MVP): an employee's "Mark as cleaned" closes the task (`completed`); camera events after it never reopen or overwrite it, and a re-raised alert for the same visit (no occupancy since the completion) is a `repeat_alert`, not a task. Camera verification after a completion (Stage 7/8B) stays behind `enable_camera_verification` (off by default); its tests switch it on explicitly. Raw camera events are never changed.
+- Stage 8B.2 cleaning demo (`frontend/src/demo`, `views/staff/`): always the scripted `demo1` / `hall` run through the real API in a fresh shared session; it pauses at presenter cues but never presses a button, never puts scripted tasks over real footage, and its completed drawing (dishes cleared) changes the illustration only, never camera data.
 - Preserve producer `event_id`, `run_id`, `camera_id`, `table_id`, `incident_id`, `ts_ms` and optional fields exactly. Never regenerate IDs.
-- The adapter adds only `schema_version` and `source`.
+- The adapter adds only `schema_version` and `source`. The importer may set `producer_camera_id`, and only for an explicit `--camera-alias` (e.g. `cam_g421=G421`). It never rewrites ids. Table events joining a run that holds media must carry the producer's run manifest for the same recording.
 - Never apply a second cleaning delay to a received `cleaning_opened`. Our 30 000 ms setting differs from his sample's 60 000 ms, and his timer wins.
 - `ts_ms` is integer run-timeline milliseconds and is independent of playback speed. The deduplication key is `(run_id, event_id)`.
 - Model labels map `occupied`→`occupied`, `unoccupied_clean`→`clear` and `unoccupied_dirty`→`dirty`. Unknown labels raise an error; they never default to clear.

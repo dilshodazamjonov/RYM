@@ -251,6 +251,44 @@ class RunRepository:
         result = await self._session.execute(build_run_update(run_id, changes))
         return _run_from_row(result.mappings().one())
 
+    async def add_camera_metadata(
+        self, run_id: str, additions: dict[str, dict[str, Any]]
+    ) -> AnalysisRun:
+        """Append-only metadata for a camera the run does not describe yet (Stage 8B).
+
+        `additions` maps a top-level metadata key (e.g. `camera_inventory`) to
+        `{camera_id: entry}`. Existing keys are never replaced: an entry for a camera that
+        is already present must be identical, otherwise `ValueError`. Runs metadata stays
+        immutable for every value already stored. The run row is locked for the update.
+        """
+        run = await self.get(run_id, lock="update")
+        if run is None:
+            raise LookupError(run_id)
+        metadata: dict[str, Any] = dict(run.metadata)
+        changed = False
+        for key, per_camera in additions.items():
+            current = metadata.get(key)
+            merged: dict[str, Any] = dict(current) if isinstance(current, dict) else {}
+            if current is not None and not isinstance(current, dict):
+                raise ValueError(f"run metadata {key!r} is not an object")
+            for camera_id, entry in per_camera.items():
+                if camera_id in merged:
+                    if merged[camera_id] != entry:
+                        raise ValueError(f"run metadata {key!r} already describes {camera_id!r}")
+                    continue
+                merged[camera_id] = entry
+                changed = True
+            metadata[key] = merged
+        if not changed:
+            return run
+        result = await self._session.execute(
+            update(ANALYSIS_RUNS)
+            .where(ANALYSIS_RUNS.c.run_id == run_id)
+            .values(metadata=metadata, updated_at=func.now())
+            .returning(*(ANALYSIS_RUNS.c[name] for name in _RUN_COLUMNS))
+        )
+        return _run_from_row(result.mappings().one())
+
 
 class EventRepository:
     def __init__(self, session: AsyncSession) -> None:

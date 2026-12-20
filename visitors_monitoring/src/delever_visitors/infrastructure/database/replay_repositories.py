@@ -9,7 +9,8 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from delever_visitors.domain.actions import ActionRequest, IncidentAction, ReplaySession
-from delever_visitors.domain.events import Event
+from delever_visitors.domain.events import Event, TableStateEvent
+from delever_visitors.domain.tables import TableState
 from delever_visitors.infrastructure.database.event_mapping import EVENT_ROW_COLUMNS, event_from_row
 from delever_visitors.infrastructure.database.models import (
     INCIDENT_ACTIONS,
@@ -167,3 +168,36 @@ async def latest_table_state(
     )
     row = result.mappings().one_or_none()
     return None if row is None else event_from_row(row)
+
+
+def build_table_state_history_select(
+    run_id: str, camera_id: str, table_id: str, to_ts_ms: int
+) -> Select[Any]:
+    """The table's `table_state` events at or before `to_ts_ms`, in order (8B.1)."""
+    events = OPERATIONAL_EVENTS
+    return (
+        select(*(events.c[name] for name in EVENT_ROW_COLUMNS))
+        .where(
+            events.c.run_id == run_id,
+            events.c.camera_id == camera_id,
+            events.c.table_id == table_id,
+            events.c.type == "table_state",
+            events.c.ts_ms <= to_ts_ms,
+        )
+        .order_by(events.c.ts_ms, events.c.event_id)
+    )
+
+
+async def table_state_history(
+    session: AsyncSession, run_id: str, camera_id: str, table_id: str, to_ts_ms: int
+) -> list[tuple[int, TableState]]:
+    """`(ts_ms, state)` pairs, used to tell a repeat alert (same visit) from a new request."""
+    result = await session.execute(
+        build_table_state_history_select(run_id, camera_id, table_id, to_ts_ms)
+    )
+    out: list[tuple[int, TableState]] = []
+    for row in result.mappings():
+        event = event_from_row(row)
+        if isinstance(event, TableStateEvent):
+            out.append((event.ts_ms, event.state))
+    return out

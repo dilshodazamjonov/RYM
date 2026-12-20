@@ -1102,3 +1102,46 @@ class DecoupledTableClassifierDetector(BaseTableDetector):
                     items_present=(label == "dirty"),
                 )
         return observations, detections
+
+
+_TABLEWARE_BACKENDS = frozenset({"cctv_live", "hybrid_cctv"})
+
+
+def describe_detector_stages(
+    backend: str,
+    detector: BaseTableDetector,
+    *,
+    tableware_weights: str | Path | None,
+) -> dict[str, Any]:
+    """Report which detection stages a run actually uses.
+
+    `cctv_live` and `hybrid_cctv` include the offline YOLO-World tableware model, but both
+    still run when its weights file is missing: `cctv_live` drops the stage and
+    `hybrid_cctv` falls back to the crop classifier. The report says so, with one warning
+    per missing stage, so such a run never passes for the full detector.
+    """
+    part_of_backend = backend in _TABLEWARE_BACKENDS
+    loaded = getattr(detector, "_tableware_model", None) is not None
+    warnings: list[str] = []
+    if part_of_backend and not loaded:
+        if backend == "cctv_live":
+            warnings.append(
+                f"backend cctv_live is running WITHOUT its YOLO-World tableware stage: "
+                f"{tableware_weights} was not found. Item evidence comes only from the "
+                "clean-reference change and COCO dish classes."
+            )
+        else:
+            warnings.append(
+                f"backend hybrid_cctv fell back to {detector.name}: the YOLO-World tableware "
+                f"weights {tableware_weights} were not found, so the hybrid detector is not running."
+            )
+    return {
+        "backend": backend,
+        "detector": detector.name,
+        "tableware_model": {
+            "part_of_backend": part_of_backend,
+            "loaded": loaded,
+            "path": str(tableware_weights) if part_of_backend and tableware_weights is not None else None,
+        },
+        "warnings": warnings,
+    }

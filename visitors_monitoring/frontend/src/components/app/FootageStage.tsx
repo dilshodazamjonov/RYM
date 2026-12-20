@@ -9,11 +9,12 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { tableKey } from '@/domain/events'
 import { clockLabel } from '@/domain/format'
+import { isEnded } from '@/domain/projection'
 import type { CameraGeometry } from '@/data/types'
 import type { MediaEntry } from '@/data/api/catalog'
 import { fittedRect } from '@/replay/fit'
 import { useSession } from '@/state/session'
-import { TONE_SVG, tableTone } from './status'
+import { TONE_SVG, staffClosedIncident, tableTone } from './status'
 
 export interface Footage {
   url: string
@@ -229,8 +230,9 @@ export function FootageStage({ footage, target, onDetach }: { footage: Footage; 
         >
           {geometry.tables.map((t) => {
             const view = projection.tables.get(tableKey(run.runId, run.cameraId, t.tableId))
-            const incident = projection.incidents.find((i) => i.tableId === t.tableId && i.status !== 'resolved')
-            const [, edge] = TONE_SVG[tableTone(view, incident)]
+            const incident = projection.incidents.find((i) => i.tableId === t.tableId && !isEnded(i.status))
+            const closed = incident ? undefined : staffClosedIncident(projection.incidents, view, t.tableId)
+            const [, edge] = TONE_SVG[tableTone(view, incident, closed)]
             return (
               <polygon
                 key={t.tableId}

@@ -45,8 +45,14 @@ export interface CleaningPerformance {
   incidents_total: number
   active_incidents: number
   open_incidents: number
+  /** Ended by review_needed (guests sat down before clearing). */
   review_incidents: number
+  /** Camera-verified clearances only. */
   resolved_incidents: number
+  /** Stage 8B: ended because dirty monitoring was switched off (absent on older APIs). */
+  dismissed_incidents?: number
+  unconfirmed_incidents?: number
+  /** Alert to camera confirmation, camera-verified incidents only. Not hands-on cleaning time. */
   alert_to_resolution: Stats
   oldest_active_incident: { incident_id: string; table_id: string; elapsed_since_open_ms: number } | null
   total_observed_dirty_ms: number
@@ -107,6 +113,12 @@ export interface TableSnapshot {
   available: boolean
   requires_attention: boolean
   active_incident_id: string | null
+  /** Stage 8B (absent on older APIs): occupancy-only tables and runtime switch-offs. */
+  dirty_monitoring?: 'enabled' | 'disabled_in_config' | 'disabled'
+  dirty_monitoring_disabled_at_ms?: number | null
+  /** Stage 8B: tabletop polygon, normalised image coordinates of the camera. */
+  table_outline?: [number, number][] | null
+  seat_zones?: { seat_id: string; polygon: [number, number][] }[] | null
   utilization: {
     window_ms: number
     unobserved_ms: number
@@ -126,14 +138,31 @@ export interface TablesAnalytics {
   diagnostics: AnalyticsDiagnostic[]
 }
 
+export type IncidentApiStatus = 'open' | 'review' | 'resolved' | 'dismissed' | 'unconfirmed'
+
 export interface IncidentSnapshot {
   incident_id: string
   camera_id: string
   table_id: string
-  status: 'open' | 'review' | 'resolved'
+  /** resolved = camera-verified clearance · review = reoccupied before clearing (ended) · dismissed = monitoring switched off (ended). */
+  status: IncidentApiStatus
   active: boolean
+  /** Stage 8B fields are optional so an older API still works. */
+  camera_verified?: boolean
   opened_at_ms: number | null
   resolved_at_ms: number | null
+  dismissed_at_ms?: number | null
+  ended_at_ms?: number | null
+  departure_at_ms?: number | null
+  dirty_since_ms?: number | null
+  departure_to_dirty_ms?: number | null
+  dirty_to_open_ms?: number | null
+  camera_clear_since_ms?: number | null
+  unobserved_ms?: number | null
+  arrival_at_ms?: number | null
+  occupancy_duration_ms?: number | null
+  dirty_duration_ms?: number | null
+  turnaround_ms?: number | null
   elapsed_since_open_ms: number | null
   alert_to_resolution_ms: number | null
   dirty_to_resolution_ms: number | null
@@ -262,7 +291,7 @@ export async function fetchTables(scope: Scope, opts: ApiOptions = {}): Promise<
 
 export async function fetchIncidents(
   scope: Scope,
-  statuses: ('open' | 'review' | 'resolved')[] = [],
+  statuses: IncidentApiStatus[] = [],
   opts: ApiOptions = {},
 ): Promise<IncidentsAnalytics> {
   const body = await getJson(`${base(scope.runId)}/incidents?${query(scope, statuses.map((s) => ['status', s]))}`, opts)

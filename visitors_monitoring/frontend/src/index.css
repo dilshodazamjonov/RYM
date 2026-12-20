@@ -212,6 +212,27 @@
 .scene-fade {
   transition: opacity 200ms ease;
 }
+.scene-guest {
+  transition:
+    opacity 600ms ease,
+    transform 600ms ease;
+}
+.scene-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: scene-pulse 1.8s ease-out infinite;
+  opacity: 0;
+}
+@keyframes scene-pulse {
+  0% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
 .scene-stroke {
   transition: stroke 200ms ease;
 }

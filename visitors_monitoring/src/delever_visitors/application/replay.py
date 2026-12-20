@@ -9,6 +9,10 @@ cannot create actions.
 
 Stage 7: `staff_completed` stores the configured camera grace period with the action;
 camera verification is derived from camera events at read time (never written).
+
+Stage 8B.1: with `camera_verification` off (the default) a completion closes the task;
+an alert repeating a dirty episode already marked cleaned in the session accepts no
+actions. Both are derived at read time from stored actions and camera events.
 """
 
 import secrets
@@ -23,7 +27,9 @@ from delever_visitors.core.logging_config import get_logger
 from delever_visitors.domain.actions import (
     ActionRequest,
     ActionResult,
+    CoveringCompletion,
     IdempotencyConflictError,
+    IncidentAction,
     IncidentFacts,
     IncidentStaffState,
     InvalidIncidentActionError,
@@ -31,6 +37,7 @@ from delever_visitors.domain.actions import (
     ReplaySessionConflictError,
     ReplaySessionNotFoundError,
     check_action,
+    covering_completion,
     incident_facts,
     incident_state,
     request_fingerprint,
@@ -39,11 +46,12 @@ from delever_visitors.domain.analytics.models import IncidentStatus
 from delever_visitors.domain.analytics.projection import incidents_response
 from delever_visitors.domain.analytics.session_board import SessionIncidents, session_board
 from delever_visitors.domain.cleaning_workflow import DEFAULT_VERIFICATION_GRACE_MS
-from delever_visitors.domain.events import Event
+from delever_visitors.domain.events import CleaningOpenedEvent, Event
 from delever_visitors.domain.queries import EventQuery
 from delever_visitors.infrastructure.database.replay_repositories import (
     ReplayRepository,
     latest_table_state,
+    table_state_history,
 )
 from delever_visitors.infrastructure.database.repositories import EventRepository, RunRepository
 
@@ -53,10 +61,15 @@ _INCIDENT_EVENT_LIMIT = 1000
 
 class ReplayService:
     def __init__(
-        self, session: AsyncSession, *, verification_grace_ms: int = DEFAULT_VERIFICATION_GRACE_MS
+        self,
+        session: AsyncSession,
+        *,
+        verification_grace_ms: int = DEFAULT_VERIFICATION_GRACE_MS,
+        camera_verification: bool = False,
     ) -> None:
         self._session = session
         self._grace_ms = verification_grace_ms
+        self._camera_verification = camera_verification
         self._runs = RunRepository(session)
         self._events = EventRepository(session)
         self._replay = ReplayRepository(session)
@@ -119,8 +132,16 @@ class ReplayService:
                     history = await self._replay.actions(
                         request.session_id, camera_id=action.camera_id, incident_id=incident_id
                     )
+                    repeat = await self._repeat_of(
+                        facts, request.session_id, action.recording_ts_ms
+                    )
                     state = incident_state(
-                        facts, request.session_id, history, action.recording_ts_ms
+                        facts,
+                        request.session_id,
+                        history,
+                        action.recording_ts_ms,
+                        camera_verification=self._camera_verification,
+                        repeat_of=repeat,
                     )
                     return ActionResult(action=action, replayed=True, state=state), False
 
@@ -128,7 +149,14 @@ class ReplayService:
                 existing = await self._replay.actions(
                     request.session_id, camera_id=request.camera_id, incident_id=incident_id
                 )
-                check_action(facts, existing, request)
+                repeat = await self._repeat_of(facts, request.session_id, request.recording_ts_ms)
+                check_action(
+                    facts,
+                    existing,
+                    request,
+                    camera_verification=self._camera_verification,
+                    repeat_of=repeat,
+                )
                 facts = await self._with_table_state(facts, request.recording_ts_ms)
                 action = await self._replay.add_action(
                     run_id=run_id,
@@ -141,7 +169,11 @@ class ReplayService:
                     ),
                 )
                 state = incident_state(
-                    facts, request.session_id, [*existing, action], request.recording_ts_ms
+                    facts,
+                    request.session_id,
+                    [*existing, action],
+                    request.recording_ts_ms,
+                    camera_verification=self._camera_verification,
                 )
         except IntegrityError as exc:
             # Only reachable if the session lock were bypassed; report it as a conflict.
@@ -172,7 +204,15 @@ class ReplayService:
             actions = await self._replay.actions(
                 session_id, camera_id=camera_id, incident_id=incident_id
             )
-        return incident_state(facts, session_id, actions, as_of_ms)
+            repeat = await self._repeat_of(facts, session_id, as_of_ms)
+        return incident_state(
+            facts,
+            session_id,
+            actions,
+            as_of_ms,
+            camera_verification=self._camera_verification,
+            repeat_of=repeat,
+        )
 
     async def session_incidents(
         self,
@@ -204,9 +244,33 @@ class ReplayService:
             incidents,
             actions,
             table_states=table_states,
+            table_histories=projection.table_histories,
             all_incidents=every,
             verification_grace_ms=self._grace_ms,
+            camera_verification=self._camera_verification,
         )
+
+    async def _repeat_of(
+        self, facts: IncidentFacts, session_id: str, as_of_ms: int
+    ) -> CoveringCompletion | None:
+        """The earlier completion this incident's alert repeats, if any (same visit)."""
+        opened = facts.first(CleaningOpenedEvent, as_of_ms)
+        if opened is None:
+            return None
+        on_table: list[IncidentAction] = [
+            a
+            for a in await self._replay.actions(session_id, camera_id=facts.camera_id)
+            if a.table_id == facts.table_id
+            and a.incident_id != facts.incident_id
+            and a.action_type == "staff_completed"
+            and a.recording_ts_ms <= as_of_ms
+        ]
+        if not on_table:
+            return None
+        history = await table_state_history(
+            self._session, facts.run_id, facts.camera_id, facts.table_id, opened.ts_ms
+        )
+        return covering_completion(opened.ts_ms, on_table, history)
 
     async def _with_table_state(self, facts: IncidentFacts, as_of_ms: int) -> IncidentFacts:
         """Attach the table's latest camera state at `as_of_ms` (for verification only)."""

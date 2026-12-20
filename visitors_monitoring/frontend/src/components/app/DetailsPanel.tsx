@@ -65,6 +65,37 @@ function Recordings({ media }: { media: MediaEntry[] }) {
 }
 
 /** Technical details kept out of the main screens: ids, counts, checks, diagnostics. */
+const ms = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v.toLocaleString('en-US')} ms`)
+
+/** Producer values per cleaning request, exactly as received (technical; never on the main screens). */
+function CleaningTiming() {
+  const { run, projection } = useSession()
+  if (!run || !projection || projection.incidents.length === 0) return null
+  const raw = new Map(run.timeline.events.map((e) => [e.event_id, e]))
+  return (
+    <section aria-labelledby="d-timing" className="flex flex-col gap-2" data-testid="details-cleaning-timing">
+      <h3 id="d-timing" className="text-[15px] font-bold">
+        Cleaning timing (producer values)
+      </h3>
+      {projection.incidents.map((i) => {
+        const opened = raw.get(i.openedEventId)
+        const legacy = opened && 'producer_ts_ms' in opened ? opened.producer_ts_ms : undefined
+        return (
+          <dl key={i.key} className="divide-y text-sm" data-incident={i.incidentId}>
+            <Row term="Request">{`${i.tableId} · ${i.incidentId} · ${i.status}`}</Row>
+            <Row term="Alert duration_ms (observed dirty time)">{ms(i.reportedOpenDurationMs)}</Row>
+            <Row term="Resolution duration_ms (dirty start → clear start)">{ms(i.reportedResolvedDurationMs)}</Row>
+            <Row term="Producer dirty_since / departure / arrival">{`${ms(i.producerDirtySinceMs)} / ${ms(i.departureMs)} / ${ms(i.arrivalMs)}`}</Row>
+            <Row term="Clear surface first seen (clear_since)">{ms(i.clearSinceMs)}</Row>
+            <Row term="Camera could not see the table">{ms(i.unobservedMs)}</Row>
+            {legacy !== undefined && <Row term="Pre-1.1 alert time (corrected −2 frames)">{ms(legacy)}</Row>}
+          </dl>
+        )
+      })}
+    </section>
+  )
+}
+
 export function DetailsPanel() {
   const { run, sourceKind, analytics, shared, staffMode, clock } = useSession()
   const entry = catalogEntry(run?.runId)
@@ -137,6 +168,7 @@ export function DetailsPanel() {
         </section>
       ))}
       {media.length > 0 && <Recordings media={media} />}
+      <CleaningTiming />
       <section aria-labelledby="d-diag" className="flex flex-col gap-2">
         <h3 id="d-diag" className="text-[15px] font-bold">
           Diagnostics

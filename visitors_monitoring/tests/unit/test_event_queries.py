@@ -100,6 +100,7 @@ def test_known_event_types_cover_every_contract_type() -> None:
         "cleaning_opened",
         "cleaning_resolved",
         "review_needed",
+        "cleaning_dismissed",
         "potential_location_issue",
     } == KNOWN_EVENT_TYPES
 

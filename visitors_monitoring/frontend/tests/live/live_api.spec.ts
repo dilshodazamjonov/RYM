@@ -111,7 +111,7 @@ test.describe('demo1 / hall against the live API', () => {
     await expect(timer).toHaveAttribute('data-source', 'api')
     await expect(timer).toHaveAttribute('data-ms', '14000')
     await expect(timer).toContainText('00:14')
-    await expect(page.getByTestId('scene-status')).toContainText('Needs clearing · 00:14 since alert')
+    await expect(page.getByTestId('scene-status')).toContainText('Needs cleaning · 00:14 since alert')
     await page.screenshot({ path: `${SHOTS}/d1366_api_replay_T04_open_90s.png` })
 
     // 118 999 still open; 119 000 resolved once, both events applied.
@@ -243,10 +243,16 @@ test.describe('demo1 / hall against the live API', () => {
     }
     await expect(page.getByTestId('map-T01')).toContainText('69.23% occupied')
     await expect(page.getByTestId('map-T04')).toContainText('24.79% occupied')
-    await expect(page.getByTestId('kpi-alert-to-resolution')).toContainText('43s')
-    await expect(page.getByTestId('kpi-dirty-to-resolution')).toContainText('1m 28s')
+    // Stage 8B.1: camera-confirmation figures belong to camera verification, which is off by default,
+    // so the Manager does not show them; the camera's own measurements stay in the API unchanged.
+    await expect(page.getByTestId('kpi-alert-to-resolution')).toHaveCount(0)
+    await expect(page.getByTestId('kpi-dirty-to-resolution')).toHaveCount(0)
+    const incidents = await analytics(request, HALL_RUN, 'incidents', 119000, 'hall')
+    expect(incidents.incidents.find((x: Json) => x.table_id === 'T04')).toMatchObject({ alert_to_resolution_ms: 43000, dirty_to_resolution_ms: 88000 })
     await page.getByTestId('details-button').click()
-    await expect(page.getByTestId('diagnostics')).toContainText('2 data notes from the API')
+    // Stage 8B: the API no longer reports the two false "duration mismatch" notes; producer
+    // durations keep their own meaning (docs/table_contract.md).
+    await expect(page.getByTestId('diagnostics')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await page.screenshot({ path: `${SHOTS}/d1366_api_manager_demo1_119s.png`, fullPage: true })
   })
@@ -341,7 +347,7 @@ test.describe('ve3_g421_cal_final_full / G421 against the live API', () => {
     await expect(page.getByText('Illustrative data')).toHaveCount(0)
     await page.unroute('**/api/v1/**')
     await page.getByRole('button', { name: 'Try again' }).click()
-    await expect(page.getByTestId('scenario')).toContainText('Table sample · Recorded')
+    await expect(page.getByTestId('scenario')).toContainText('Hall demo · Illustrative')
     await expect(page.getByTestId('sync-status')).toHaveAttribute('data-state', /match|pending/, { timeout: 10_000 })
     errors.set(page, (errors.get(page) ?? []).filter((e) => !/ERR_CONNECTION_REFUSED|Failed to load resource/.test(e)))
   })

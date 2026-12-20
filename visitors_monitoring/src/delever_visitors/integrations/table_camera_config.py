@@ -3,8 +3,9 @@
 Producer format: unoccupied_tables/handoff/INTEGRATION_CONTRACT.md section 1,
 example unoccupied_tables/configs/sample_camera_hall.json. Only the inventory
 fields are read and validated: `camera_id` and, per table, `table_id`, `zone`,
-`seat_count` and `excluded`. Geometry and thresholds stay with the producer; they
-are neither copied nor interpreted here.
+`seat_count`, `excluded`, `monitor_dirty` and the normalised geometry
+(`table_outline`, `seat_zones`). Thresholds stay with the producer; they are
+neither copied nor interpreted here.
 
 The result is a `CameraInventory` that the table importer stores in the run's
 metadata, which is the only source of table location and seat information for
@@ -21,7 +22,15 @@ from delever_visitors.core.errors import ExternalEventFormatError
 from delever_visitors.domain.analytics.inventory import CameraInventory, InventoryTable
 from delever_visitors.domain.events import SCHEMA_VERSION
 
-INVENTORY_TABLE_FIELDS: Final = ("table_id", "zone", "seat_count", "excluded")
+INVENTORY_TABLE_FIELDS: Final = (
+    "table_id",
+    "zone",
+    "seat_count",
+    "excluded",
+    "monitor_dirty",
+    "table_outline",
+    "seat_zones",
+)
 
 
 def _reject_constant(token: str) -> object:
@@ -70,11 +79,16 @@ def parse_camera_config(text: str, *, source_name: str) -> CameraInventory:
         except ValidationError as exc:
             raise fail(f"tables[{index}]: {exc.error_count()} validation error(s)") from exc
     try:
+        resolution = document.get("resolution")
         return CameraInventory.model_validate(
             {
                 "camera_id": document.get("camera_id"),
                 "source": Path(source_name).name,
                 "tables": tuple(entries),
+                "clip_id": document.get("clip_id"),
+                "resolution": resolution if isinstance(resolution, dict) else None,
+                "fps_hint": document.get("fps_hint"),
+                "sample_fps": document.get("sample_fps"),
             }
         )
     except ValidationError as exc:

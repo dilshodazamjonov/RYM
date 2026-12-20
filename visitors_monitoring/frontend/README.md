@@ -224,25 +224,38 @@ Full contract and verification: [../docs/stage_7_verification.md](../docs/stage_
 
 ### Café map
 
-- **Traffic** is the default view. It shows recorded visits per area: the API's qualified zone stays from `/analytics/journeys`. The service counter shows its counter visit events directly, the same figure as the Counter visits card, in event time: 7 at 02:50, 10 at 04:35 and 11 overall on run D.
-- **Time spent** draws the API's 32×18 grid as a smooth field with a cold-to-hot ramp.
-  - The counter mask is applied before smoothing.
-  - The counter's customer side is hatched "Partly out of view" when less than 90 % of its dwell has a floor position (D: 76 %).
-- **Camera** is unchanged.
-- Old links still work: `?layer=heatmap` opens Time spent and `?layer=layout` opens Traffic.
+Stages 8D and 8D.1 changed the default and the drawing (tests: `tests/unit/cafe8d.test.ts`, live project `cafe8d`). The map is one composition: real heat across the whole observed frame, aisles included, with the approximate layout drawn as thin reference outlines above it.
+
+- **Time spent** is the default view in Manager and in the café Replay map. It draws the API's grid (the `grid.width` × `grid.height` it returns, 32×18) as one sharp square per cell: white for no time, then pale yellow, amber, orange, red and deep red for the busiest drawn cell. The legend ("Less time — More time") uses the same stops. No smoothing, blur or cut-off; a cell the API did not provide is drawn as "No data", never as zero.
+  - The counter mask hides the staff-side cells in the drawing only; the grid total still equals the API total (D: 3 329.9 person-seconds, 41.0 of them hidden).
+  - Lounge, Seating, Service counter (customer side) and Coffee station are thin rectangular outlines with transparent interiors, small labels and thin leader lines; the right entrance is a short line. Nothing is filled over the heat.
+  - The physical counter stays flush with the lower-left edge as a quiet neutral "Staff side" block. It carries the small counter label (visit total). The customer-side outline turns dashed with a quiet "Partly out of view" note when less than 90 % of its dwell has a floor position (D: 76 %). Those visits are not given a position.
+- **Visits by area** (`?layer=traffic`) shows recorded visits per area as labels on the same outlines, plus a ranked list. There are no fills or glow, so an area total never looks like a floor position. The figures are the API's qualified zone stays from `/analytics/journeys`. The service counter shows its counter visit events directly, the same figure as the Counter visits card, in event time: 3 at 01:00, 7 at 02:50, 10 at 04:35 and 11 overall on run D.
+- **Camera** is unchanged (box clip at the 172 s offset).
+- The view is kept in `?layer=` for Manager and Replay. The default needs no parameter; any other view is written explicitly and survives a reload. Old links still work: `?layer=heatmap` opens Time spent, `?layer=layout` and `?layer=traffic` open Visits by area.
 
 ### Cleaning workflow
 
 The steps are occupied → needs cleaning → alert → assigned → staff completed → camera verified.
 
-- **Mark as cleaned.** The assigned employee sees a large "Mark as cleaned" button. Pressing it closes their assignment at once.
-- **Camera check.** The camera check continues separately:
+- **Stage 8B.1 (MVP, default).** "Mark as cleaned" closes the task at once: it moves to History as **Completed** with the employee and time, in every browser of the shared session. There is no camera check, no waiting and no verification timer; the camera's later reports stay in Details and the audit history as camera notes. A re-raised alert for the same visit shows as a repeat, never as a new task. The steps end at "Completed".
+- **Camera verification (switched off by default).** Start the API with `DELEVER_VISITORS_ENABLE_CAMERA_VERIFICATION=true` to get the Stage 7/8B behaviour below. The browser follows the API (`GET /api/v1/runs/{run_id}/cleaning-workflow`); browser-only replays use `VITE_CAMERA_VERIFICATION=true`.
+- **Mark as cleaned (verification on).** The assigned employee sees a large "Mark as cleaned" button. Pressing it closes their assignment at once.
+- **Camera check (verification on).** The camera check continues separately:
   - **waiting**, for 30 s by default (`DELEVER_VISITORS_CLEANING_VERIFICATION_GRACE_MS`);
   - then **review**, if the table is still not clear;
   - **verified**, when the camera reports clear;
   - **verification unavailable**, when the camera cannot see the table.
 - **Manager.** The Manager shows a "Cleaning workflow" panel for the shared session.
 - **Older API.** On an API without Stage 7 the button is disabled and says why.
+
+### Stage 8B.1 synthetic run
+
+`syn_s8b1_cycles` ("Repeat alerts and new visits · Synthetic", `tests/fixtures/stage8b1`) holds a re-raised alert for the same visit, a new visit after a request, and a table the camera loses. Import it with:
+
+```bash
+cd visitors_monitoring && DELEVER_VISITORS_DATABASE_URL="$(cat frontend/.stage6/db_url)" .venv/bin/python -m delever_visitors.cli.import_table_events tests/fixtures/stage8b1/syn_s8b1_cycles_hall.jsonl --run-id syn_s8b1_cycles --create-run
+```
 
 ### Synthetic regression run
 
@@ -252,9 +265,43 @@ The steps are occupied → needs cleaning → alert → assigned → staff compl
 cd visitors_monitoring && DELEVER_VISITORS_DATABASE_URL="$(cat frontend/.stage6/db_url)" .venv/bin/python -m delever_visitors.cli.import_table_events tests/fixtures/stage7/syn_s7_workflow_hall.jsonl --run-id syn_s7_workflow --create-run
 ```
 
+Stage 8B synthetic outcome runs: dismissal, reoccupation and a legacy-producer dismissal (`tests/fixtures/stage8b/README.md`). They are not camera data:
+
+```bash
+cd visitors_monitoring && for r in syn_s8b_producer_v1_1 syn_s8b_producer_e128e89; do DELEVER_VISITORS_DATABASE_URL="$(cat frontend/.stage6/db_url)" .venv/bin/python -m delever_visitors.cli.import_table_events tests/fixtures/stage8b/$r.jsonl --run-id $r --create-run --camera-config ../unoccupied_tables/configs/clips/g421_1650_cafe_lobby.json; done
+```
+
+Table inference can join the G421 calibration visitor run, which has verified media, when the producer was run with `--run-id ve3_g421_cal_final_full`. Add `--camera-config CONFIG --manifest EVENTS.manifest.json`; without the manifest, or with another recording's manifest, the import is refused. A pre-1.1 file can be moved onto the frame grid with `--legacy-opencv-timeline 30`.
+
+Real table inference (contract 1.1) is imported with its run manifest: `import_table_events EVENTS --run-id RUN --create-run --camera-config CONFIG --manifest EVENTS.manifest.json`. Legacy `cam_g421` files need `--camera-alias cam_g421=G421` (see docs/table_contract.md).
+
 ### Tests
 
 - `npm run e2e:live -- --project stage7` runs against `LIVE_S7_URL`, default http://127.0.0.1:5185.
+- `npm run e2e:live -- --project stage8b` runs against `LIVE_S8B_URL`, default http://127.0.0.1:5195. It needs the runs above; the footage test needs `RYM_G421_CAL_FULL_CLIP`, a 1920×1072 H.264 copy of the 16:50 recording, and otherwise skips.
+- `npm run e2e:live -- --project stage8b2` runs against `LIVE_S8B2_URL`, default http://127.0.0.1:5203 (Stage 8B.2 cleaning demo, below).
+- `npm run e2e:live -- --project cafe8d` runs against `LIVE_8D_URL`, default http://127.0.0.1:5204 (Stage 8D/8D.1 café map). Its video-fallback test needs `LIVE_8D_NOMEDIA_URL`, a second UI on the same API without local recordings, and otherwise skips.
+- The `stage6` project ignores `flag_off`, `stage7`, `stage8b`, `stage8b1`, `stage8b2` and `cafe8d` specs; each of those runs only in its own project.
+
+## Stage 8B.2: cleaning demo in Staff
+
+A recording without a table inventory (the café, visitor activity only) no longer shows an empty table plan and “All caught up”. Staff says **“This recording tracks visitor activity”** and offers **Start cleaning demo** (and **Open café analytics**). Table runs keep their ordinary zero-task state.
+
+**Start cleaning demo** checks the API, creates a fresh private shared session for the scripted hall run (`demo1` / `hall`, Otabek’s sample) through the real API, then switches to it at 00:26 and plays at 5×. If the API, the shared-session routes or `demo1` are missing, it says so with **Try again** and nothing is switched or simulated (technical text in a disclosure and in Details).
+
+During the demo (`?demo=cleaning`, shown by the **Illustrated demo** bar):
+
+- the 40/60 layout: the presenter’s guide and the task queue on the left, the illustration of Table 04 by the window on the right, the playhead and speed below;
+- the guests leave at 00:31, the dishes stay; the real `cleaning_opened` event arrives at 01:16 (45 s later, read from the events);
+- forward playback across the alert shows one in-app notification, “Table 04 needs cleaning”, with **View task**. It is never repeated by polling, reloads, view or tab changes, and a seek never raises it;
+- two presenter cues pause the replay: 01:20 for **I’ll take it** and 01:40 for **Mark as cleaned**. Nothing is pressed for the presenter. After a saved claim the replay continues by itself to 01:40;
+- a saved completion moves the task to History, clears the illustrated dishes and reads **Completed · Staff confirmed** (the drawing only; the camera’s data and any footage are untouched). Replay shows the same, also after a rewind, and through the camera’s own clear at 01:59;
+- the three figures (4 s, 20 s, 24 s with the cues) are read from the shared session, as in Manager (**View manager summary**);
+- **Run again** starts a new clean session; **Back to Café · Recorded** returns to the run, time and view the demo was started from. A second screen joins with **Copy join link for a second screen**.
+
+Click sequence (private preview): open `/?source=api&run=s4c_main_D_botsort_R&camera=G421#/staff` → **Start cleaning demo** → wait for the 01:20 cue → **I’ll take it** → wait for the 01:40 cue → **Mark as cleaned** → **View manager summary** → **Staff** → **Run again** or **Back to Café · Recorded**.
+
+Live tests: `npx playwright test -c playwright.live.config.ts --project stage8b2` (set `LIVE_S8B2_URL`). The camera-verification and reoccupation tests skip themselves unless the API runs with `DELEVER_VISITORS_ENABLE_CAMERA_VERIFICATION=true`, or `S8B2_REOCCUPIED=1` after adding the synthetic reoccupation events to `demo1` in a disposable database (see `docs/stage_8b2_verification.md`).
 
 ## Start (frontend only)
 
@@ -341,7 +388,7 @@ npm test               # vitest; the analytics-example tests skip when ../output
 npm run build          # production bundle in dist/ (no media, no local paths)
 npx playwright install chromium   # once, local browser cache
 npm run e2e            # mocked suite: builds into .e2e-dist and serves its OWN preview on :5199 (E2E_PORT); never reuses :5173
-npm run e2e:live       # LIVE suites against running stacks: LIVE_S6_URL (default :5175), LIVE_FLAGOFF_URL (default :5173)
+npm run e2e:live       # LIVE suites against running stacks: LIVE_S6_URL (default :5175), LIVE_FLAGOFF_URL (default :5173); per project also LIVE_S7_URL, LIVE_S8B_URL, LIVE_S8B1_URL, LIVE_S8B2_URL, LIVE_8D_URL
 tests/shell/test_gitignore_keeps_frontend_src_data.sh   # every frontend source file would be committed
 tests/shell/test_stage6_resume_after_failed_up.sh        # disposable checkout: failed up, resume, missing run
 tests/shell/test_stage6_isolation.sh                     # two disposable checkouts cannot touch each other

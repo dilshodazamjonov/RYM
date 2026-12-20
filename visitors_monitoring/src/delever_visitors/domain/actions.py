@@ -15,15 +15,27 @@ Concepts
   hides later actions without deleting them.
 * **Actors.** `actor_id` is a free demo label. There is no authentication yet, so
   every action carries `actor_verified: false`.
-* **Completion (Stage 7).** `staff_completed` ("Mark as cleaned") records that the
-  assigned employee finished. It closes their assignment at once but never resolves
-  the incident: camera verification stays separate (see `domain.cleaning_workflow`).
+* **Completion.** `staff_completed` ("Mark as cleaned") records that the assigned
+  employee finished. Stage 8B.1 (MVP, default): it closes the task at once
+  (`completed`); later camera events never reopen or overwrite it, and are kept as
+  camera facts. With camera verification switched on (Stage 7/8B) it only closes the
+  assignment and the camera must confirm (see `domain.cleaning_workflow`). Producer
+  events are never changed either way.
+* **Repeat alerts.** A `cleaning_opened` on a table whose dirty episode an employee
+  already marked cleaned in this session (no occupancy since that completion) is a
+  repeat of the same visit (`repeat_alert`): it is not a new task and accepts no
+  actions. A new occupancy and departure makes a genuinely new request.
 
 Validity at `recording_ts_ms = T` (evaluated on the incident's own camera events
 with `ts_ms <= T`):
 
 * the incident must have been opened (`cleaning_opened` at or before T);
-* it must not be resolved (`cleaning_resolved` at or before T);
+* it must not repeat a dirty episode already marked cleaned (`repeat_alert`);
+* with camera verification off, nothing is accepted after a completion
+  (`already_completed`);
+* it must not have ended at or before T: camera-verified clearance
+  (`already_resolved`), dirty monitoring switched off (`monitoring_disabled`) or
+  guests sitting down before clearing (`reoccupied`, producer `review_needed`);
 * each action type happens at most once per incident and session (a second claim
   by anyone is rejected; a retry with the same idempotency key returns the first);
 * `staff_completed` needs a visible claim and must come from the claiming actor;
@@ -44,16 +56,20 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from delever_visitors.core.errors import DeleverVisitorsError
 from delever_visitors.domain.cleaning_workflow import (
     CameraVerification,
+    IncidentEnding,
     StaffCompletion,
     camera_state_at,
     verification_state,
 )
 from delever_visitors.domain.events import (
+    CleaningDismissedEvent,
     CleaningOpenedEvent,
     CleaningResolvedEvent,
     Event,
     ReviewNeededEvent,
     TableStateEvent,
+    is_confirmed_clearance,
+    is_dismissal,
 )
 from delever_visitors.domain.primitives import Identifier, TimestampMs
 from delever_visitors.domain.queries import event_sort_key
@@ -68,6 +84,11 @@ StaffStatus = Literal[
     "staff_completed",
     "verification_review",
     "resolved",
+    "reoccupied",
+    "dismissed",
+    "unconfirmed",
+    "completed",
+    "repeat_alert",
 ]
 
 SessionId = Annotated[
@@ -187,6 +208,16 @@ class StaffAssignment(_Model):
     acknowledged_at_ms: int
 
 
+class CoveringCompletion(_Model):
+    """The earlier staff completion a repeat alert belongs to (same table, same visit)."""
+
+    incident_id: str
+    action_id: str
+    actor_id: str
+    actor_verified: bool
+    completed_at_ms: int
+
+
 class StaffReview(_Model):
     action_id: str
     actor_id: str
@@ -205,14 +236,27 @@ class IncidentStaffState(_Model):
     as_of_ms: int
     staff_status: StaffStatus = Field(
         description="not_open | open_unassigned | assigned | review_requested | "
-        "staff_completed | verification_review | resolved"
+        "completed (MVP: marked cleaned, closed) | staff_completed (camera verification "
+        "on: awaiting the camera) | verification_review | resolved | reoccupied | "
+        "dismissed | unconfirmed | repeat_alert"
+    )
+    camera_verification_enabled: bool = Field(
+        default=False,
+        description="False (MVP): a staff completion closes the task. True: Stage 7/8B "
+        "camera verification after a completion.",
     )
     opened_at_ms: int | None = Field(description="cleaning_opened ts_ms, if at or before as_of_ms.")
     resolved_at_ms: int | None = Field(
         description="cleaning_resolved ts_ms, if at or before as_of_ms."
     )
     producer_review_at_ms: int | None = Field(
-        description="review_needed ts_ms from the table pipeline, if at or before as_of_ms."
+        description="review_needed ts_ms from the table pipeline, if at or before as_of_ms "
+        "(guests sat down before clearing; the incident ended)."
+    )
+    dismissed_at_ms: int | None = Field(
+        default=None,
+        description="When dirty monitoring was switched off for the table (incident ended "
+        "without a cleaning), if at or before as_of_ms.",
     )
     elapsed_since_open_ms: int | None = Field(
         description="as_of_ms - opened_at_ms while open; null otherwise."
@@ -224,6 +268,10 @@ class IncidentStaffState(_Model):
     staff_review: StaffReview | None
     completion: StaffCompletion | None
     verification: CameraVerification
+    repeat_of: CoveringCompletion | None = Field(
+        default=None,
+        description="Set for a repeat alert: the earlier completion of the same visit.",
+    )
     history: list[IncidentAction] = Field(
         description="Visible actions (recording_ts_ms <= as_of_ms), oldest first."
     )
@@ -259,6 +307,22 @@ class IncidentFacts:
                 return event
         return None
 
+    def ending(self, as_of_ms: int) -> tuple[str, Event] | None:
+        """The first outcome at or before `as_of_ms`: `("resolved" | "dismissed" |
+        "review" | "unconfirmed", event)`. Only a cleaning_resolved with reason
+        sustained_clear_verified is "resolved"; a dismissal reason makes it "dismissed",
+        any other reason "unconfirmed"."""
+        for event in self.events:
+            if event.ts_ms > as_of_ms:
+                break
+            if is_dismissal(event):
+                return ("dismissed", event)
+            if isinstance(event, CleaningResolvedEvent):
+                return ("resolved" if is_confirmed_clearance(event) else "unconfirmed", event)
+            if isinstance(event, ReviewNeededEvent):
+                return ("review", event)
+        return None
+
 
 def incident_facts(
     run_id: str,
@@ -275,7 +339,13 @@ def incident_facts(
     relevant = [
         e
         for e in events
-        if isinstance(e, CleaningOpenedEvent | CleaningResolvedEvent | ReviewNeededEvent)
+        if isinstance(
+            e,
+            CleaningOpenedEvent
+            | CleaningResolvedEvent
+            | ReviewNeededEvent
+            | CleaningDismissedEvent,
+        )
         and e.incident_id == incident_id
     ]
     if not relevant:
@@ -294,6 +364,48 @@ def incident_facts(
     return IncidentFacts(run_id, camera_id, incident_id, table_id, tuple(on_camera), states)
 
 
+def covering_completion(
+    opened_at_ms: int | None,
+    table_completions: Sequence[IncidentAction],
+    table_states: Sequence[tuple[int, TableState]],
+) -> CoveringCompletion | None:
+    """The staff completion this alert repeats, if any (pure).
+
+    `table_completions` are the session's `staff_completed` actions on *other* incidents
+    of the same camera and table; `table_states` the table's `(ts_ms, state)` camera
+    states in order. The alert repeats the latest completion at or before its opening
+    when the table was never occupied after that completion: the same dirty episode
+    (a camera dropout or a producer restart can re-raise it). Any occupancy in between
+    is a new visit, so a new request.
+    """
+    if opened_at_ms is None:
+        return None
+    prior = [
+        a
+        for a in table_completions
+        if a.action_type == "staff_completed" and a.recording_ts_ms <= opened_at_ms
+    ]
+    if not prior:
+        return None
+    latest = max(prior, key=lambda a: (a.recording_ts_ms, a.created_at, a.action_id))
+    done = latest.recording_ts_ms
+    state_at_completion = camera_state_at(table_states, done)
+    if state_at_completion == TableState.OCCUPIED:
+        return None
+    if any(
+        done < ts_ms <= opened_at_ms and state == TableState.OCCUPIED
+        for ts_ms, state in table_states
+    ):
+        return None
+    return CoveringCompletion(
+        incident_id=latest.incident_id,
+        action_id=latest.action_id,
+        actor_id=latest.actor_id,
+        actor_verified=latest.actor_verified,
+        completed_at_ms=done,
+    )
+
+
 def request_fingerprint(run_id: str, incident_id: str, request: ActionRequest) -> str:
     """Stable hash of everything that defines a request (for idempotent retries)."""
     payload = {"run_id": run_id, "incident_id": incident_id, **request.model_dump(mode="json")}
@@ -301,13 +413,31 @@ def request_fingerprint(run_id: str, incident_id: str, request: ActionRequest) -
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _already_completed(incident_id: str, prior: IncidentAction) -> InvalidIncidentActionError:
+    return InvalidIncidentActionError(
+        incident_id,
+        "already_completed",
+        "the task was already marked cleaned in this replay session",
+        action_id=prior.action_id,
+        actor_id=prior.actor_id,
+        recording_ts_ms=prior.recording_ts_ms,
+    )
+
+
 def check_action(
-    facts: IncidentFacts, existing: Sequence[IncidentAction], request: ActionRequest
+    facts: IncidentFacts,
+    existing: Sequence[IncidentAction],
+    request: ActionRequest,
+    *,
+    camera_verification: bool = False,
+    repeat_of: CoveringCompletion | None = None,
 ) -> None:
-    """Raise `InvalidIncidentActionError` unless `request` is allowed (pure)."""
+    """Raise `InvalidIncidentActionError` unless `request` is allowed (pure).
+
+    `repeat_of` is the earlier completion this alert repeats (see `covering_completion`).
+    """
     ts = request.recording_ts_ms
     opened = facts.first(CleaningOpenedEvent)
-    resolved = facts.first(CleaningResolvedEvent, ts)
     if opened is None or opened.ts_ms > ts:
         raise InvalidIncidentActionError(
             facts.incident_id,
@@ -316,25 +446,51 @@ def check_action(
             opened_at_ms=opened.ts_ms if opened else None,
             recording_ts_ms=ts,
         )
-    if resolved is not None:
+    if repeat_of is not None:
         raise InvalidIncidentActionError(
             facts.incident_id,
-            "already_resolved",
-            "the cleaning request was already resolved by the camera",
-            resolved_at_ms=resolved.ts_ms,
+            "repeat_alert",
+            "this table was already marked cleaned and nobody sat down since; this alert "
+            "repeats the same visit",
+            completed_incident_id=repeat_of.incident_id,
+            actor_id=repeat_of.actor_id,
+            completed_at_ms=repeat_of.completed_at_ms,
+            recording_ts_ms=ts,
+        )
+    if not camera_verification:
+        # MVP: the completion is the outcome; nothing after it, whatever the camera says.
+        done = [a for a in existing if a.action_type == "staff_completed"]
+        if done:
+            raise _already_completed(facts.incident_id, done[0])
+    ending = facts.ending(ts)
+    if ending is not None:
+        kind, event = ending
+        reason, message = {
+            "resolved": ("already_resolved", "the camera already confirmed the table clear"),
+            "dismissed": (
+                "monitoring_disabled",
+                "dirty monitoring was switched off for this table; the request is closed",
+            ),
+            "review": (
+                "reoccupied",
+                "guests sat down before the table was cleared; the request ended and needs review",
+            ),
+            "unconfirmed": (
+                "closed_unconfirmed",
+                "the table pipeline closed the request without confirming a clear surface",
+            ),
+        }[kind]
+        raise InvalidIncidentActionError(
+            facts.incident_id,
+            reason,
+            message,
+            ended_at_ms=event.ts_ms,
+            resolved_at_ms=event.ts_ms if kind == "resolved" else None,
             recording_ts_ms=ts,
         )
     completed = [a for a in existing if a.action_type == "staff_completed"]
     if completed and request.action_type in ("still_in_use", "staff_completed"):
-        prior = completed[0]
-        raise InvalidIncidentActionError(
-            facts.incident_id,
-            "already_completed",
-            "the task was already marked cleaned in this replay session",
-            action_id=prior.action_id,
-            actor_id=prior.actor_id,
-            recording_ts_ms=prior.recording_ts_ms,
-        )
+        raise _already_completed(facts.incident_id, completed[0])
     if request.action_type == "staff_completed":
         claim = next(
             (a for a in existing if a.action_type == "acknowledge" and a.recording_ts_ms <= ts),
@@ -388,12 +544,21 @@ def _history_key(action: IncidentAction) -> tuple[int, datetime, str]:
 
 
 def incident_state(
-    facts: IncidentFacts, session_id: str, actions: Sequence[IncidentAction], as_of_ms: int
+    facts: IncidentFacts,
+    session_id: str,
+    actions: Sequence[IncidentAction],
+    as_of_ms: int,
+    *,
+    camera_verification: bool = False,
+    repeat_of: CoveringCompletion | None = None,
 ) -> IncidentStaffState:
     """The incident at `as_of_ms` with the session's actions recorded up to then."""
     opened = facts.first(CleaningOpenedEvent, as_of_ms)
-    resolved = facts.first(CleaningResolvedEvent, as_of_ms)
-    review = facts.first(ReviewNeededEvent, as_of_ms)
+    ending = facts.ending(as_of_ms)
+    kind = ending[0] if ending else None
+    resolved = ending[1] if ending and kind == "resolved" else None
+    dismissed = ending[1] if ending and kind == "dismissed" else None
+    review = ending[1] if ending and kind == "review" else None
     ordered = sorted(actions, key=_history_key)
     visible = [action for action in ordered if action.recording_ts_ms <= as_of_ms]
     claim = next((a for a in visible if a.action_type == "acknowledge"), None)
@@ -401,19 +566,35 @@ def incident_state(
     completion = completion_of(
         next((a for a in visible if a.action_type == "staff_completed"), None)
     )
+    unconfirmed = ending[1] if ending and kind == "unconfirmed" else None
+    ended: IncidentEnding | None = (
+        "dismissed"
+        if dismissed is not None
+        else "review"
+        if review is not None
+        else "unconfirmed"
+        if unconfirmed is not None
+        else None
+    )
     verification = verification_state(
         completion,
         resolved.ts_ms if resolved else None,
         camera_state_at(facts.table_states, as_of_ms),
         as_of_ms,
+        ended=ended,
+        camera_verification=camera_verification,
     )
+    covered = repeat_of is not None and opened is not None
     status = staff_status_of(
         opened=opened is not None,
         resolved=resolved is not None,
-        review=staff_review is not None or review is not None,
+        ended=ended,
+        review=staff_review is not None,
         claimed=claim is not None,
         verification=verification,
+        repeat=covered,
     )
+    closed = ending is not None or covered or status == "completed"
 
     return IncidentStaffState(
         session_id=session_id,
@@ -423,11 +604,13 @@ def incident_state(
         table_id=facts.table_id,
         as_of_ms=as_of_ms,
         staff_status=status,
+        camera_verification_enabled=camera_verification,
         opened_at_ms=opened.ts_ms if opened else None,
         resolved_at_ms=resolved.ts_ms if resolved else None,
         producer_review_at_ms=review.ts_ms if review else None,
+        dismissed_at_ms=dismissed.ts_ms if dismissed else None,
         elapsed_since_open_ms=(
-            as_of_ms - opened.ts_ms if opened is not None and resolved is None else None
+            as_of_ms - opened.ts_ms if opened is not None and not closed else None
         ),
         assignment=(
             StaffAssignment(
@@ -439,9 +622,10 @@ def incident_state(
             if claim
             else None
         ),
-        assignment_active=claim is not None and completion is None and resolved is None,
+        assignment_active=claim is not None and completion is None and not closed,
         completion=completion,
         verification=verification,
+        repeat_of=repeat_of if covered else None,
         staff_review=(
             StaffReview(
                 action_id=staff_review.action_id,
@@ -479,12 +663,30 @@ def staff_status_of(
     review: bool,
     claimed: bool,
     verification: CameraVerification,
+    ended: IncidentEnding | None = None,
+    repeat: bool = False,
 ) -> StaffStatus:
-    """One status for the staff board; camera resolution always wins."""
+    """One status for the staff board.
+
+    MVP (verification `not_required`): a staff completion is the outcome and wins over
+    any later camera event. Otherwise the incident's camera outcome wins.
+    `review` is the staff "Still in use" request (the incident stays open);
+    `ended="review"` is the pipeline's review_needed (the incident ended).
+    """
     if not opened:
         return "not_open"
+    if repeat:
+        return "repeat_alert"
+    if verification.status == "not_required":
+        return "completed"
     if resolved:
         return "resolved"
+    if ended == "dismissed":
+        return "dismissed"
+    if ended == "review":
+        return "reoccupied"
+    if ended == "unconfirmed":
+        return "unconfirmed"
     if verification.status == "review_required":
         return "verification_review"
     if verification.status in ("pending", "unavailable"):

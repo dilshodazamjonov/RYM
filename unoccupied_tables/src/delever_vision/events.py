@@ -7,6 +7,15 @@ Integration agreement (tasks.md):
 - Table states: `occupied`, `clear`, `dirty`, `unknown`.
 - Cleaning events: `cleaning_opened`, `cleaning_resolved`, `review_needed`
   sharing the same `incident_id` and `table_id`.
+
+Contract 1.1 (handoff/INTEGRATION_CONTRACT.md):
+- `cleaning_dismissed` ends an incident when dirty monitoring is switched off. It is
+  never a cleaning; earlier versions wrongly emitted `cleaning_resolved` for this.
+- Optional timing fields (run-timeline ms, never later than `ts_ms`):
+  `arrival_ms` on an occupied `table_state` (start of the seated presence that
+  confirmed it), `departure_ms` on a dirty `table_state` after guests left, `dirty_since_ms` on
+  every cleaning event, `clear_since_ms` on `cleaning_resolved`.
+- `ts_ms` = round(frame_index * 1000 / fps), frame 0 at 0 ms.
 """
 
 from __future__ import annotations
@@ -32,7 +41,14 @@ EventType = Literal[
     "cleaning_opened",
     "cleaning_resolved",
     "review_needed",
+    "cleaning_dismissed",
 ]
+
+CONTRACT_VERSION = "1.1"
+
+DISMISSAL_REASONS = frozenset({"dirty_monitoring_disabled", "dirty_disabled_by_system"})
+"""Reasons meaning "dirty monitoring was switched off" (never "the table was cleaned").
+`dirty_disabled_by_system` is the pre-1.1 form, emitted on a cleaning_resolved."""
 
 
 def make_deterministic_event_id(
@@ -78,6 +94,11 @@ class TableEvent(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     reason: str | None = None
     snapshot_path: str | None = None
+    # Contract 1.1 timing fields (omitted when unknown).
+    arrival_ms: int | None = Field(default=None, ge=0)
+    departure_ms: int | None = Field(default=None, ge=0)
+    dirty_since_ms: int | None = Field(default=None, ge=0)
+    clear_since_ms: int | None = Field(default=None, ge=0)
 
     def to_compact_json(self) -> str:
         payload: dict[str, Any] = self.model_dump(mode="json", exclude_none=True)

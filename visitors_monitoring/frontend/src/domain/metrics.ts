@@ -6,7 +6,7 @@
 import type { Bin, LoadedRun } from '@/data/types'
 import { isVisitorEvent, type VisitorEvent } from './events'
 import { durationLabel } from './format'
-import type { Projection } from './projection'
+import { isEnded, type Projection } from './projection'
 import { countAtOrBefore } from './timeline'
 
 export type Provenance = 'illustrative' | 'events' | 'api'
@@ -89,7 +89,7 @@ export function computeManagerMetrics(run: LoadedRun, projection: Projection): M
   const tables = [...projection.tables.values()]
   const occupiedNow = tables.filter((t) => t.state === 'occupied').length
   const unknownNow = tables.filter((t) => t.state === 'unknown').length
-  const awaiting = projection.incidents.filter((i) => i.status !== 'resolved').length
+  const awaiting = projection.incidents.filter((i) => !isEnded(i.status)).length
   const occupied: Metric =
     tables.length === 0
       ? { status: 'unavailable', reason: 'No table events or table list for this camera.' }
@@ -100,9 +100,21 @@ export function computeManagerMetrics(run: LoadedRun, projection: Projection): M
           provenance: 'events',
         }
 
+  // Stage 8B.1 MVP: an employee's "Mark as cleaned" closes the task, so the time to clear is the
+  // alert to that press. With camera verification on it stays the alert to the camera's confirmation.
+  const staffConfirmed = projection.incidents.some((i) => !i.cameraVerification)
+  const completed = projection.incidents.filter((i) => i.status === 'completed' && i.completedAtMs !== null)
   const resolved = projection.incidents.filter((i) => i.resolvedAtMs !== null)
-  const timeToClear: Metric =
-    resolved.length === 0
+  const timeToClear: Metric = staffConfirmed
+    ? completed.length === 0
+      ? { status: 'empty', value: '—', caption: 'No task marked cleaned yet in this run', provenance: 'events' }
+      : {
+          status: 'value',
+          value: durationLabel(completed.reduce((sum, i) => sum + ((i.completedAtMs ?? 0) - i.openedAtMs), 0) / completed.length),
+          caption: `${completed.length} ${completed.length === 1 ? 'task' : 'tasks'} marked cleaned by staff, alert to completion`,
+          provenance: 'events',
+        }
+    : resolved.length === 0
       ? {
           status: 'empty',
           value: '—',

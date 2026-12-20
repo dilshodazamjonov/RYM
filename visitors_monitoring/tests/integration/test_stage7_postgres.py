@@ -8,6 +8,10 @@
 * Two HTTP clients sharing a replay session with a configured grace period.
 
 Uses Otabek's real sample (demo1, T04: dirty 31 s, alert 76 s, camera clear 119 s).
+
+Stage 8B.1: these tests cover camera verification, now behind
+`enable_camera_verification` (off by default), so they switch it on. The MVP default
+is covered by test_stage8b1_postgres.py.
 """
 
 import asyncio
@@ -80,9 +84,9 @@ def demo(database_url: str) -> str:
 async def apply(url: str, request: ActionRequest, grace: int = GRACE) -> Any:
     async with Database.create(url) as database, database.session() as session:
         try:
-            return await ReplayService(session, verification_grace_ms=grace).apply_action(
-                "demo1", INC, request
-            )
+            return await ReplayService(
+                session, verification_grace_ms=grace, camera_verification=True
+            ).apply_action("demo1", INC, request)
         except InvalidIncidentActionError as exc:
             return exc.reason
 
@@ -90,7 +94,7 @@ async def apply(url: str, request: ActionRequest, grace: int = GRACE) -> Any:
 async def states(url: str, *times: int) -> dict[int, Any]:
     out: dict[int, Any] = {}
     async with Database.create(url) as database, database.session() as session:
-        service = ReplayService(session, verification_grace_ms=GRACE)
+        service = ReplayService(session, verification_grace_ms=GRACE, camera_verification=True)
         for t in times:
             out[t] = await service.incident_state(
                 "demo1", INC, session_id="s7", camera_id="hall", as_of_ms=t
@@ -100,7 +104,7 @@ async def states(url: str, *times: int) -> dict[int, Any]:
 
 async def board(url: str, as_of: int) -> Any:
     async with Database.create(url) as database, database.session() as session:
-        service = ReplayService(session, verification_grace_ms=GRACE)
+        service = ReplayService(session, verification_grace_ms=GRACE, camera_verification=True)
         return await service.session_incidents("demo1", "s7", camera_id="hall", as_of_ms=as_of)
 
 
@@ -261,7 +265,9 @@ def test_0003_upgrade_keeps_0002_actions_and_downgrade_drops_only_completions(
     async def complete() -> None:
         async with Database.create(database_url) as database, database.session() as session:
             await import_table_events_jsonl(session, "demo1", SAMPLE)
-            await ReplayService(session).apply_action("demo1", INC, req(85_000, "staff_completed"))
+            await ReplayService(session, camera_verification=True).apply_action(
+                "demo1", INC, req(85_000, "staff_completed")
+            )
 
     run_async(complete())
     assert len(run_async(snapshot())) == 2
@@ -281,6 +287,7 @@ def http(database_url: str) -> Iterator[tuple[TestClient, TestClient]]:
         log_level="WARNING",
         database_url=SecretStr(database_url),
         enable_stage_5b2=True,
+        enable_camera_verification=True,
         cleaning_verification_grace_ms=20_000,
     )
     with TestClient(create_app(settings)) as a, TestClient(create_app(settings)) as b:

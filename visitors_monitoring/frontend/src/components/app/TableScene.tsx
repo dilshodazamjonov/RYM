@@ -3,7 +3,8 @@ import type { TableState } from '@/domain/events'
 
 /**
  * Top-down ILLUSTRATION of a table (not camera footage). Guests and dishes are
- * drawn from the projected table state; transitions are 200 ms fades.
+ * drawn from the projected table state. Guests get up and leave over 600 ms; dishes fade in
+ * 200 ms (reduced motion: instant, see index.css).
  */
 interface TableSceneProps {
   state: TableState
@@ -13,6 +14,13 @@ interface TableSceneProps {
   cameraLost?: boolean
   /** Frame accent: 'check' while a request is open, 'progress' when taken, etc. */
   accent: 'good' | 'check' | 'progress' | 'unknown' | 'free'
+  /**
+   * Stage 8B.2: an employee marked the table cleaned. The drawing clears the dishes even while the
+   * camera still reports the table dirty; the camera's data is not changed.
+   */
+  staffCleared?: boolean
+  /** An open cleaning request: an amber ring around the table. */
+  highlight?: boolean
   className?: string
 }
 
@@ -56,7 +64,8 @@ function Chair({ x, y, deg, guest, tone }: { x: number; y: number; deg: number; 
       <rect x="-64" y="-33" width="128" height="98" rx="25" fill="#856a54" stroke="#8c765b" strokeWidth="4" />
       <rect x="-53" y="-26" width="106" height="80" rx="21" fill="#416e65" />
       <rect x="-58" y="-39" width="116" height="18" rx="7" fill="#284c45" />
-      <g className="scene-fade" style={{ opacity: guest ? 1 : 0 }}>
+      {/* Leaving guests stand up and step away from the table (outward in chair space). */}
+      <g className="scene-guest" style={{ opacity: guest ? 1 : 0, transform: guest ? 'translateY(0px)' : 'translateY(-70px)' }}>
         <rect x="-62" y="-31" width="124" height="78" rx="34" fill={tone} />
         <circle cy="-10" r="35" fill="#44362e" />
       </g>
@@ -77,9 +86,9 @@ function Leaves({ x, y, scale }: { x: number; y: number; scale: number }) {
   )
 }
 
-export function TableScene({ state, accent, className, observed = true, cameraLost = false }: TableSceneProps) {
+export function TableScene({ state, accent, className, observed = true, cameraLost = false, staffCleared = false, highlight = false }: TableSceneProps) {
   const guests = state === 'occupied'
-  const dishes = state === 'occupied' || state === 'dirty'
+  const dishes = (state === 'occupied' || state === 'dirty') && !staffCleared
   const unknown = state === 'unknown'
   const frame = 'M222 42h-39v39m0 272v39h39M516 42h39v39m0 272v39h-39'
   return (
@@ -99,7 +108,11 @@ export function TableScene({ state, accent, className, observed = true, cameraLo
       <circle cx="371" cy="231" r="155" fill="#8a6349" />
       <circle cx="369" cy="219" r="155" fill="#c99b71" stroke="#936342" strokeWidth="2" />
       <circle cx="369" cy="219" r="148" fill="#e9cda6" stroke="#f5e2c2" strokeWidth="5" />
-      <g className="scene-fade" style={{ opacity: dishes ? 1 : 0 }}>
+      <g className="scene-fade" style={{ opacity: highlight ? 1 : 0 }} data-highlight={highlight || undefined}>
+        <circle cx="369" cy="219" r="166" fill="none" stroke="#ffbc75" strokeWidth="9" />
+        {highlight && <circle cx="369" cy="219" r="166" fill="none" stroke="#ffbc75" strokeWidth="6" className="scene-pulse" />}
+      </g>
+      <g className="scene-fade" style={{ opacity: dishes ? 1 : 0 }} data-dishes={dishes ? 'shown' : 'cleared'}>
         <Plate x={293} y={199} />
         <Plate x={444} y={238} />
         <Cup x={347} y={314} />

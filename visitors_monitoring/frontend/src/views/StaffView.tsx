@@ -1,3 +1,4 @@
+import { IllustrativeNotice } from '@/components/app/IllustrativeNotice'
 import { ScanEye } from 'lucide-react'
 import { DataGate } from '@/components/app/DataState'
 import { Legend, StatusFloor } from '@/components/app/FloorPanel'
@@ -5,12 +6,18 @@ import { ReplayStrip } from '@/components/app/ReplayTransport'
 import { SharedSessionBar } from '@/components/app/SharedSessionBar'
 import { ScopeLine } from '@/components/app/ScopeLine'
 import { TaskQueue } from '@/components/app/TaskQueue'
+import { useCleaningDemo } from '@/demo/DemoProvider'
 import { activeQueue } from '@/domain/projection'
 import { useSession } from '@/state/session'
+import { CleaningDemoView } from '@/views/staff/CleaningDemoView'
+import { VisitorOnlyStaff } from '@/views/staff/VisitorOnlyStaff'
 
 function Subtitle() {
-  const { projection } = useSession()
+  const { projection, run, sourceKind } = useSession()
   if (!projection) return null
+  // Stage 8B.2: a recording without a table inventory is not "all clear"; it has no table monitoring.
+  if (sourceKind === 'api' && run && run.tables.length === 0)
+    return <p className="text-[15px] text-muted-foreground sm:text-base">Dining hall · no open cleaning requests.</p>
   const active = activeQueue(projection.incidents)
   const open = active.filter((i) => i.status === 'open').length
   const text =
@@ -23,25 +30,35 @@ function Subtitle() {
 }
 
 export function StaffView() {
-  const { run } = useSession()
+  const { run, sourceKind, cameraVerification } = useSession()
+  const demo = useCleaningDemo()
+  if (demo.active) return <CleaningDemoView />
+  const visitorOnly = sourceKind === 'api' && run !== null && run.tables.length === 0
   return (
     <main className="mx-auto flex w-full max-w-[1720px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[30px] leading-tight font-bold tracking-[-0.04em] text-balance sm:text-[34px]">Floor tasks</h1>
-          <Subtitle />
+          {!visitorOnly && <Subtitle />}
         </div>
-        <ScopeLine view="staff" />
+        {!visitorOnly && <ScopeLine view="staff" />}
       </div>
-      <ReplayStrip />
+      {!visitorOnly && <ReplayStrip />}
+      <IllustrativeNotice runId={run?.runId} />
       <DataGate>
+        {visitorOnly ? (
+          <VisitorOnlyStaff />
+        ) : (
+        <>
         <SharedSessionBar />
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(360px,440px)_minmax(0,1fr)] [&>*]:min-w-0">
           <section aria-label="Task queue" className="flex flex-col gap-3 rounded-2xl border bg-card p-4">
             <TaskQueue />
             <p className="flex items-center gap-2 px-1 pt-1 text-sm text-muted-foreground">
               <ScanEye aria-hidden="true" className="size-4 shrink-0" />
-              Camera confirmation closes the task. It does not confirm sanitation.
+              {cameraVerification
+                ? 'Camera confirmation closes the task. It does not confirm sanitation.'
+                : '“Mark as cleaned” closes the task. It records staff confirmation, not sanitation.'}
             </p>
           </section>
           <section aria-labelledby="floor-title" className="flex flex-col gap-3 rounded-2xl border bg-card p-4 sm:p-5">
@@ -57,6 +74,8 @@ export function StaffView() {
             <Legend />
           </section>
         </div>
+        </>
+        )}
       </DataGate>
     </main>
   )

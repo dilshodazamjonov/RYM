@@ -6,48 +6,115 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { MediaEntry } from '@/data/api/catalog'
 import type { HeatmapState } from '@/data/api/useHeatmap'
-import { counterMaskSummary, maskedByCounter, trafficAreas, type CafeLayout, type Pt, type Rect, type TrafficArea } from '@/data/layouts/g421'
-import { fieldPixels, heatCss, heatGradientCss, heatLevel, smoothField } from '@/data/layouts/heatScale'
+import { maskedByCounter, trafficAreas, type CafeLayout, type Pt, type Rect, type TrafficArea } from '@/data/layouts/g421'
+import { heatCss, heatGradientCss, heatLevel, timeGrid, type TimeGrid } from '@/data/layouts/heatScale'
 import { clockLabel, durationLabel } from '@/domain/format'
 import { trafficHeadline, zoneRows, type ZoneRow } from '@/domain/zoneTraffic'
-import type { Focus, MapLayer } from './mapLayer'
+import { DEFAULT_MAP_LAYER, type Focus, type MapLayer } from './mapLayer'
 
 export type { Focus, MapLayer } from './mapLayer'
 
 const W = 1920
 const H = 1072
 const ACCENT = '#cb5510'
-const COUNTER = '#24473f'
-const OUTLINE = '#b7c3be'
-/** Display smoothing: 6 output pixels per API cell, blur sigma of half a cell. */
-const FIELD_SCALE = 6
-const FIELD_SIGMA = 3
+/** Zone outlines: thin (CSS px, independent of the map size), dark with a light halo so they read on white and on deep red. */
+const LINE = 'rgba(23,48,42,0.78)'
+const LINE_ON_CAMERA = 'rgba(255,255,255,0.92)'
+const HALO = 'rgba(255,255,255,0.7)'
+/** Staff side of the counter: a quiet neutral block, never a heat colour. */
+const STAFF_SIDE = '#dfe5e2'
+/**
+ * The service-counter label sits on the staff-side block, just below its top edge and right next
+ * to the customer-side outline: the one place on the map with no heat to cover.
+ */
+const SERVICE_LABEL_DROP = 0.1
 
 const px = (r: Rect) => ({ x: r.x0 * W, y: r.y0 * H, width: (r.x1 - r.x0) * W, height: (r.y1 - r.y0) * H })
 const mid = ([a, b]: readonly [Pt, Pt]): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
 const pct = (v: number) => `${Math.round(v * 100)}%`
+const thin = { vectorEffect: 'non-scaling-stroke' as const, fill: 'none' }
 
-/** Plain outlined areas, the entrance line and leader lines (drawn above the heat). */
-function Areas({ layout, focus, onCamera }: { layout: CafeLayout; focus: Focus; onCamera: boolean }) {
-  const stroke = onCamera ? 'rgba(255,255,255,0.9)' : OUTLINE
+/** The four measured areas with where their label sits (the counter's on the heat-free staff-side block). */
+function zoneCallouts(layout: CafeLayout): (TrafficArea & { callout: Pt })[] {
+  return trafficAreas(layout).map((a) => {
+    if (a.zoneId === 'counter') return { ...a, callout: [(layout.counter.x0 + layout.counter.x1) / 2, layout.counter.y0 + SERVICE_LABEL_DROP] as Pt }
+    const id = a.zoneId === 'tables' ? 'seating' : a.zoneId
+    return { ...a, callout: layout.areas.find((x) => x.id === id)!.callout }
+  })
+}
+
+/**
+ * Reference layout drawn ABOVE the heat: thin rectangular outlines with transparent interiors
+ * for Lounge, Seating, Service counter (customer side) and Coffee station, discreet leader lines,
+ * and the right entrance as a short line. Nothing here is filled, so the heat stays readable.
+ * In Visits by area the same outlines carry the zone's visit count as metadata only.
+ */
+function ZoneOutlines({
+  layout,
+  focus,
+  selected,
+  onCamera,
+  partialCounter,
+  visits,
+}: {
+  layout: CafeLayout
+  focus: Focus
+  selected: string | null
+  onCamera: boolean
+  partialCounter: boolean
+  /** Visits per zone when the Visits by area view is shown (outline metadata, never a fill). */
+  visits: Map<string, number> | null
+}) {
+  const stroke = onCamera ? LINE_ON_CAMERA : LINE
   const t = layout.entrance.threshold
   const gate = mid(t)
+  const zones = zoneCallouts(layout)
   return (
     <g data-testid="cafe-layout">
-      {layout.areas.map((a) => (
-        <g key={a.id}>
-          <rect {...px(a.rect)} fill="none" stroke={stroke} strokeWidth={3} rx={10} data-area={a.id} />
-          <line className="max-sm:hidden" x1={a.callout[0] * W} y1={a.callout[1] * H + 22} x2={a.callout[0] * W} y2={a.rect.y0 * H} stroke={stroke} strokeWidth={2} />
-        </g>
-      ))}
-      <line x1={layout.entranceCallout[0] * W} y1={layout.entranceCallout[1] * H + 22} x2={gate[0] * W} y2={gate[1] * H} stroke={stroke} strokeWidth={2} />
+      <g data-testid={visits ? 'traffic-areas' : 'zone-outlines'}>
+        {zones.map((z) => {
+          const r = px(z.rect)
+          const active = selected === z.zoneId || (z.zoneId === 'counter' && focus === 'counter')
+          const dashed = z.zoneId === 'counter' && partialCounter
+          return (
+            <g key={z.zoneId} data-zone={z.zoneId} data-visits={visits?.get(z.zoneId) ?? undefined}>
+              {!onCamera && <rect {...r} {...thin} stroke={HALO} strokeWidth={3.5} />}
+              <rect
+                {...r}
+                {...thin}
+                stroke={active ? ACCENT : stroke}
+                strokeWidth={active ? 2.5 : 1.5}
+                strokeDasharray={dashed ? '16 10' : undefined}
+                data-area={z.zoneId === 'tables' ? 'seating' : z.zoneId}
+                data-outline="true"
+                data-testid={dashed ? 'partial-coverage' : undefined}
+              />
+              {/* Leader line from the label down to the outline (phones hide it with the label text). The
+                  counter's label sits right beside its outline and needs none. */}
+              {z.zoneId !== 'counter' && <line
+                className="max-sm:hidden"
+                x1={z.callout[0] * W}
+                y1={z.callout[1] * H + 20}
+                x2={z.callout[0] * W}
+                y2={r.y}
+                {...thin}
+                stroke={stroke}
+                strokeOpacity={0.55}
+                strokeWidth={1}
+              />}
+            </g>
+          )
+        })}
+      </g>
+      <line x1={layout.entranceCallout[0] * W} y1={layout.entranceCallout[1] * H + 20} x2={gate[0] * W} y2={gate[1] * H} {...thin} stroke={stroke} strokeOpacity={0.55} strokeWidth={1} />
       <line
         x1={t[0][0] * W}
         y1={t[0][1] * H}
         x2={t[1][0] * W}
         y2={t[1][1] * H}
+        {...thin}
         stroke={focus === 'entries' ? ACCENT : onCamera ? '#ffffff' : '#2f5f52'}
-        strokeWidth={focus === 'entries' ? 18 : 12}
+        strokeWidth={focus === 'entries' ? 5 : 3}
         strokeLinecap="round"
         data-testid="map-entrance"
         data-focus={focus === 'entries'}
@@ -56,88 +123,70 @@ function Areas({ layout, focus, onCamera }: { layout: CafeLayout; focus: Focus; 
   )
 }
 
-/** Solid service counter (staff side); its right edge (the customer side) is marked. */
+/**
+ * The physical service counter, flush with the lower-left frame edge. It covers the staff side,
+ * whose heat is hidden as a drawing mask only (every total keeps it). A quiet neutral block with
+ * a thin customer-side edge, so the customer-side heat next to it stays visible.
+ */
 function Counter({ layout, focus }: { layout: CafeLayout; focus: Focus }) {
   const r = px(layout.counter)
-  const edge = focus === 'counter' ? 22 : 12
   return (
     <g data-testid="map-counter" data-focus={focus === 'counter'}>
-      <rect {...r} fill={COUNTER} />
-      <rect x={r.x + r.width - edge} y={r.y} width={edge} height={r.height} fill={focus === 'counter' ? ACCENT : '#7f9a90'} />
+      <rect {...r} fill={STAFF_SIDE} />
+      <line x1={r.x + r.width} y1={r.y} x2={r.x + r.width} y2={r.y + r.height} {...thin} stroke={focus === 'counter' ? ACCENT : LINE} strokeWidth={focus === 'counter' ? 2.5 : 1.5} />
+      <line x1={r.x} y1={r.y} x2={r.x + r.width} y2={r.y} {...thin} stroke={LINE} strokeOpacity={0.5} strokeWidth={1} />
     </g>
   )
 }
 
-/** Traffic: each area glows with its share of the busiest area's visits (zone-level, no invented positions). */
-function TrafficGlow({ areas, rows, selected }: { areas: TrafficArea[]; rows: ZoneRow[]; selected: string | null }) {
-  const max = Math.max(0, ...rows.map((r) => r.visits))
+/**
+ * Time spent: every API cell as its own sharp rectangle on the API's grid, over the whole
+ * observed frame including aisles and paths (white = no time, pale yellow → deep red = more time,
+ * one scale shared with the legend). Cells under the solid counter are not drawn (drawing mask
+ * only); cells the API did not provide are marked as missing.
+ */
+function HeatCells({ grid, total }: { grid: TimeGrid; total: number }) {
+  const cw = W / grid.width
+  const ch = H / grid.height
   return (
-    <g data-testid="traffic-areas">
+    <g
+      data-testid="heat-cells"
+      data-grid={`${grid.width}x${grid.height}`}
+      data-total={total}
+      data-cells-total={grid.total}
+      data-drawn-total={grid.drawnTotal}
+      data-masked-total={grid.hiddenTotal}
+      data-masked={grid.cells.filter((c) => c.state === 'hidden' && c.value! > 0).length}
+      data-heat-cells={grid.counts.heat}
+      data-zero-cells={grid.counts.zero}
+      data-missing-cells={grid.counts.missing}
+      data-max={grid.max}
+      shapeRendering="crispEdges"
+    >
       <defs>
-        <filter id="rym-glow" x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation="26" />
-        </filter>
-      </defs>
-      {areas.map((a) => {
-        const row = rows.find((r) => r.zoneId === a.zoneId)
-        const visits = row?.visits ?? 0
-        const level = visits > 0 ? 0.18 + 0.82 * heatLevel(visits, max) : 0
-        const r = px(a.rect)
-        return (
-          <g key={a.zoneId} data-zone={a.zoneId} data-visits={visits} data-level={level.toFixed(3)}>
-            {visits > 0 && <rect {...r} rx={18} fill={heatCss(level)} opacity={0.95} filter="url(#rym-glow)" />}
-            <rect {...r} rx={12} fill={visits > 0 ? heatCss(level, 0.7) : '#eef1ef'} />
-            <rect {...r} rx={12} fill="none" stroke={selected === a.zoneId ? ACCENT : 'rgba(36,71,63,0.35)'} strokeWidth={selected === a.zoneId ? 10 : 3} />
-          </g>
-        )
-      })}
-    </g>
-  )
-}
-
-/** Time spent: the API grid as a smooth field (display only); the counter mask is applied before smoothing. */
-function TimeField({ heat, layout }: { heat: NonNullable<HeatmapState['heatmap']>; layout: CafeLayout | null }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  const { width, height } = heat.grid
-  const field = useMemo(
-    () => smoothField(heat.cells, FIELD_SCALE, FIELD_SIGMA, layout ? (c, r) => maskedByCounter(layout, c, r, width, height) : undefined),
-    [heat.cells, layout, width, height],
-  )
-  useEffect(() => {
-    const canvas = ref.current
-    const ctx = canvas?.getContext('2d')
-    if (!canvas || !ctx) return // e.g. a test DOM without canvas
-    canvas.width = field.width
-    canvas.height = field.height
-    ctx.putImageData(new ImageData(fieldPixels(field), field.width, field.height), 0, 0)
-  }, [field])
-  const masked = layout ? counterMaskSummary(layout, heat.cells).cells : 0
-  return (
-    <canvas
-      ref={ref}
-      className="absolute inset-0 size-full"
-      aria-hidden="true"
-      data-testid="heat-field"
-      data-grid={`${width}x${height}`}
-      data-total={heat.total_person_seconds}
-      data-masked={masked}
-    />
-  )
-}
-
-/** Hatched overlay where the camera only partly sees an area (heat under-shows it). */
-function PartialCoverage({ rect }: { rect: Rect }) {
-  return (
-    <g data-testid="partial-coverage">
-      <defs>
-        <pattern id="rym-hatch" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="22" stroke="#24473f" strokeWidth="5" strokeOpacity="0.38" />
+        <pattern id="rym-missing" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="16" height="16" fill="#eceeed" />
+          <line x1="0" y1="0" x2="0" y2="16" stroke="#9aa5a1" strokeWidth="4" />
         </pattern>
       </defs>
-      <rect {...px(rect)} fill="url(#rym-hatch)" stroke="#24473f" strokeOpacity={0.5} strokeWidth={3} strokeDasharray="14 10" />
+      {/* Zero is white: the whole grid starts white, then each measured or missing cell is drawn. */}
+      <rect x={0} y={0} width={W} height={H} fill="#ffffff" data-testid="heat-zero" />
+      {grid.cells.map((c) =>
+        c.state === 'heat' ? (
+          <rect key={`${c.row}-${c.col}`} x={c.col * cw} y={c.row * ch} width={cw} height={ch} fill={heatCss(c.level)} data-cell={`${c.col},${c.row}`} data-v={c.value!} />
+        ) : c.state === 'missing' ? (
+          <rect key={`${c.row}-${c.col}`} x={c.col * cw} y={c.row * ch} width={cw} height={ch} fill="url(#rym-missing)" data-cell={`${c.col},${c.row}`} data-missing="true" />
+        ) : null,
+      )}
     </g>
   )
 }
+
+/** Small label style shared by every map label: readable, never a plate over the heat. */
+const LABEL =
+  'absolute flex -translate-x-1/2 -translate-y-1/2 items-baseline gap-1 rounded border px-1.5 py-px text-[11px] leading-[18px] font-semibold whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+const LABEL_IDLE = 'border-black/10 bg-card/90 text-foreground hover:bg-card'
+const LABEL_ACTIVE = 'border-[#cb5510] bg-[#cb5510] text-white'
 
 export interface CafeMapProps {
   layout: CafeLayout | null
@@ -160,9 +209,12 @@ export interface CafeMapProps {
 }
 
 /**
- * Café map in the camera's own perspective (normalised, 1920×1072). Traffic (default): recorded
- * visits per area from the API's qualified zone stays. Time spent: the API's person-seconds grid,
- * drawn smoothly. Camera: the verified recording. The solid counter hides the staff side.
+ * Café map in the camera's own perspective (normalised, 1920×1072), one composition:
+ * Time spent (default): the API's person-seconds grid over the whole observed frame, one sharp
+ * cell per API cell, with the approximate layout as thin outlines above it.
+ * Visits by area: the same outlines with each area's recorded visits as a label and a ranked
+ * list; no fills, so an area total never looks like a floor position.
+ * Camera: the verified recording. The neutral counter block hides the staff side.
  */
 export function CafeMap(props: CafeMapProps) {
   const { layout, heat, heatUnavailable, layer: wanted, onLayer, focus, onFocus, camera, cameraMissing, atMs, onWatch, compact } = props
@@ -175,7 +227,7 @@ export function CafeMap(props: CafeMapProps) {
     setPicked(next === 'counter' ? null : next)
     onFocus(next === 'counter' ? 'counter' : focus === 'counter' ? null : focus)
   }
-  const layer: MapLayer = wanted === 'camera' && !camera && !cameraMissing ? 'traffic' : wanted
+  const layer: MapLayer = wanted === 'camera' && !camera && !cameraMissing ? DEFAULT_MAP_LAYER : wanted
   const inClip = camera ? atMs >= camera.coverage[0] && atMs < camera.coverage[1] : false
   const onCamera = layer === 'camera' && inClip
   const counterVisits = props.counterVisits ?? null
@@ -186,12 +238,18 @@ export function CafeMap(props: CafeMapProps) {
   const showTraffic = layer === 'traffic' && j !== null
   const showTime = layer === 'time' && h !== null
   const partialCounter = showTime && counterArea !== undefined && counterRow?.coverage === 'partial'
+  const grid = useMemo(
+    () => (h ? timeGrid(h, layout ? (c, r) => maskedByCounter(layout, c, r, h.grid.width, h.grid.height) : undefined) : null),
+    [h, layout],
+  )
   const options: [MapLayer, string][] = [
-    ['traffic', 'Traffic'],
     ['time', 'Time spent'],
+    ['traffic', 'Visits by area'],
     ...(camera || cameraMissing ? ([['camera', 'Camera']] as [MapLayer, string][]) : []),
   ]
   const labelFor = (row: ZoneRow) => (layer === 'time' ? durationLabel(row.dwellMs) : `${row.visits}`)
+  const visitsByZone = useMemo(() => (showTraffic ? new Map(rows.map((r) => [r.zoneId, r.visits])) : null), [showTraffic, rows])
+  const serviceCallout = layout && counterArea ? zoneCallouts(layout).find((z) => z.zoneId === 'counter')!.callout : null
 
   return (
     <section
@@ -203,7 +261,7 @@ export function CafeMap(props: CafeMapProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 id="map-title" className="text-[21px] font-bold tracking-[-0.02em]">
-            {layer === 'time' ? 'Where people spent time' : layer === 'camera' ? 'Café camera' : 'Where people went'}
+            {layer === 'time' ? 'Where people spent time' : layer === 'camera' ? 'Café camera' : 'Visits by area'}
           </h2>
           {!compact && showTraffic && (
             <p className="text-sm text-muted-foreground" data-testid="traffic-headline">
@@ -219,7 +277,7 @@ export function CafeMap(props: CafeMapProps) {
           value={layer}
           onValueChange={(v) => v && onLayer(v as MapLayer)}
           aria-label="Map view"
-          className={options.length === 3 ? 'w-[330px] max-w-full' : 'w-[240px] max-w-full'}
+          className={options.length === 3 ? 'w-[360px] max-w-full' : 'w-[260px] max-w-full'}
         >
           {options.map(([value, label]) => (
             <ToggleGroupItem key={value} value={value} data-testid={`layer-${value}`}>
@@ -236,19 +294,12 @@ export function CafeMap(props: CafeMapProps) {
           data-testid="map-frame"
         >
           {onCamera && camera && <CameraFrame media={camera} atMs={atMs} />}
-          {!onCamera && layout && (
-            <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" className="absolute inset-0 size-full" aria-hidden="true">
-              {layout.areas.map((a) => (
-                <rect key={a.id} {...px(a.rect)} rx={10} fill="#eceff0" />
-              ))}
-            </svg>
-          )}
-          {showTime && <TimeField heat={h} layout={layout} />}
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" className="absolute inset-0 size-full" role="img" aria-label={mapLabel(props, layer, rows)}>
-            {showTraffic && layout && <TrafficGlow areas={areas} rows={rows} selected={selected} />}
-            {partialCounter && counterArea && <PartialCoverage rect={counterArea.rect} />}
-            {layout && <Areas layout={layout} focus={focus} onCamera={onCamera} />}
+            {showTime && grid && <HeatCells grid={grid} total={h.total_person_seconds} />}
             {layout && !onCamera && <Counter layout={layout} focus={focus} />}
+            {layout && (
+              <ZoneOutlines layout={layout} focus={focus} selected={selected} onCamera={onCamera} partialCounter={partialCounter} visits={visitsByZone} />
+            )}
           </svg>
 
           {layout && !onCamera && (
@@ -265,10 +316,7 @@ export function CafeMap(props: CafeMapProps) {
                     aria-pressed={selected === zoneId}
                     aria-label={figure ? `${a.label}: ${layer === 'time' ? figure : `${figure} visits`}` : a.label}
                     onClick={() => select(zoneId)}
-                    className={cn(
-                      'absolute flex min-h-6 -translate-x-1/2 -translate-y-1/2 items-baseline gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap shadow-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-xs',
-                      selected === zoneId ? 'border-[#cb5510] bg-[#cb5510] text-white' : 'bg-card text-foreground hover:bg-muted',
-                    )}
+                    className={cn(LABEL, selected === zoneId ? LABEL_ACTIVE : LABEL_IDLE)}
                     data-testid={`map-label-${zoneId}`}
                   >
                     <span className={cn(figure && 'max-sm:hidden')}>{a.label}</span>
@@ -281,49 +329,48 @@ export function CafeMap(props: CafeMapProps) {
                 style={{ left: `${layout.entranceCallout[0] * 100}%`, top: `${layout.entranceCallout[1] * 100}%` }}
                 aria-pressed={focus === 'entries'}
                 onClick={() => onFocus(focus === 'entries' ? null : 'entries')}
-                className={cn(
-                  'absolute min-h-6 -translate-x-1/2 -translate-y-1/2 rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap shadow-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-xs',
-                  focus === 'entries' ? 'border-[#cb5510] bg-[#cb5510] text-white' : 'bg-card text-foreground hover:bg-muted',
-                )}
+                className={cn(LABEL, focus === 'entries' ? LABEL_ACTIVE : LABEL_IDLE)}
                 data-testid="map-label-entrance"
               >
                 Right entrance
               </button>
-              <button
-                type="button"
-                style={{
-                  left: `${((layout.counter.x0 + layout.counter.x1) / 2) * 100}%`,
-                  top: `${((layout.counter.y0 + layout.counter.y1) / 2) * 100}%`,
-                }}
-                aria-pressed={focus === 'counter'}
-                aria-label={counterRow ? `Service counter: ${counterRow.visits} recorded visits` : 'Service counter'}
-                onClick={() => select('counter')}
-                className={cn(
-                  'absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-md px-1.5 py-0.5 text-center leading-tight text-white outline-none focus-visible:ring-[3px] focus-visible:ring-white/70',
-                  focus === 'counter' && 'ring-2 ring-[#cb5510]',
-                )}
-                data-testid="map-label-counter"
-                data-visits={counterRow?.visits}
-              >
-                <span className="text-[9px] font-semibold tracking-wide uppercase opacity-85 sm:text-xs">Counter</span>
-                {counterRow && (
-                  <>
-                    <span className="tnum text-[20px] leading-none font-bold sm:text-[34px]" data-testid="map-counter-visits">
-                      {counterRow.visits}
-                    </span>
-                    <span className="text-[9px] font-semibold sm:text-xs">visits</span>
-                  </>
-                )}
-              </button>
-              {partialCounter && counterArea && (
-                <span
-                  style={{ left: `${((counterArea.rect.x0 + counterArea.rect.x1) / 2) * 100}%`, top: `${(counterArea.rect.y0 + 0.06) * 100}%` }}
-                  className="pointer-events-none absolute hidden -translate-x-1/2 rounded bg-card/95 px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-foreground shadow-sm sm:inline"
-                  data-testid="partial-coverage-label"
+              {serviceCallout && (
+                <button
+                  type="button"
+                  style={{ left: `${serviceCallout[0] * 100}%`, top: `${serviceCallout[1] * 100}%` }}
+                  aria-pressed={focus === 'counter'}
+                  aria-label={counterRow ? `Service counter: ${counterRow.visits} recorded visits${partialCounter ? ', partly out of view' : ''}` : 'Service counter'}
+                  onClick={() => select('counter')}
+                  className={cn(LABEL, 'flex-col items-center gap-0', focus === 'counter' ? LABEL_ACTIVE : LABEL_IDLE)}
+                  data-testid="map-label-counter"
+                  data-visits={counterRow?.visits}
                 >
-                  Partly out of view
-                </span>
+                  <span className="max-sm:hidden">Service counter</span>
+                  <span className="flex items-baseline gap-1">
+                    {counterRow && (
+                      <span className="tnum">
+                        <span className="font-bold" data-testid="map-counter-visits">
+                          {counterRow.visits}
+                        </span>{' '}
+                        visits
+                      </span>
+                    )}
+                  </span>
+                  {partialCounter && (
+                    <span className={cn('text-[10px] leading-3 font-medium max-sm:hidden', focus === 'counter' ? 'text-white/85' : 'text-muted-foreground')} data-testid="partial-coverage-label">
+                      Partly out of view
+                    </span>
+                  )}
+                </button>
               )}
+              <span
+                aria-hidden="true"
+                style={{ left: `${((layout.counter.x0 + layout.counter.x1) / 2) * 100}%`, top: `${(layout.counter.y1 - 0.07) * 100}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-[10px] font-medium whitespace-nowrap text-[#4f6660] max-sm:hidden"
+                data-testid="map-staff-side"
+              >
+                Staff side
+              </span>
             </>
           )}
 
@@ -377,20 +424,28 @@ export function CafeMap(props: CafeMapProps) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[13px] text-muted-foreground">
-        {showTraffic || (showTime && h.total_person_seconds > 0) ? (
+        {showTraffic ? (
+          <span data-testid="traffic-legend">Labels: recorded visits per area, not positions</span>
+        ) : showTime && h.total_person_seconds > 0 ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <div className="flex items-center gap-2" aria-hidden="true" data-testid="heat-legend">
-              <span>{layer === 'traffic' ? 'Fewer visits' : 'Less time'}</span>
-              <span className="h-2.5 w-28 rounded-full border border-black/5 sm:w-32" style={{ background: heatGradientCss() }} />
-              <span>{layer === 'traffic' ? 'More visits' : 'More time'}</span>
+              <span>Less time</span>
+              <span className="h-2.5 w-28 rounded-[3px] border border-black/10 sm:w-32" style={{ background: heatGradientCss() }} />
+              <span>More time</span>
             </div>
-            {partialCounter && (
-              <span className="flex items-center gap-1.5">
+            {showTime && grid && grid.counts.missing > 0 && (
+              <span className="flex items-center gap-1.5" data-testid="heat-missing-legend">
                 <span
                   aria-hidden="true"
-                  className="inline-block size-3 rounded-[3px] border border-[#24473f]/50 bg-[repeating-linear-gradient(45deg,rgba(36,71,63,0.45)_0_2px,transparent_2px_5px)]"
+                  className="inline-block size-3 rounded-[3px] border border-black/10 bg-[repeating-linear-gradient(45deg,#9aa5a1_0_2px,#eceeed_2px_5px)]"
                 />
-                Partial camera view
+                No data
+              </span>
+            )}
+            {partialCounter && (
+              <span className="flex items-center gap-1.5" data-testid="partial-coverage-legend">
+                <span aria-hidden="true" className="inline-block size-3 rounded-[3px] border-2 border-dashed border-[#24473f]/60" />
+                Partly out of view
               </span>
             )}
           </div>
@@ -411,8 +466,8 @@ export function CafeMap(props: CafeMapProps) {
           <span>
             {layer === 'traffic'
               ? 'Measured: recorded visits to each area (a stay of at least 3 s at the counter, 2 s elsewhere). Includes repeat visits; not unique customers, purchases or queues.'
-              : `Measured: time observed in each area. The heat shows only time with a reliable floor position, smoothed for reading.${
-                  partialCounter ? ' Hatched: partly out of the camera’s view, so the heat there under-shows activity.' : ''
+              : `Measured: time spent at each spot of the camera view, one square per grid cell. White means no time was recorded there. Only time with a reliable floor position is drawn.${
+                  partialCounter ? ' The counter is partly out of view: some visits there have no reliable position and are not drawn.' : ''
                 }${layout ? ' The staff side of the counter is hidden.' : ''}`}
           </span>
         </p>
@@ -472,7 +527,7 @@ function ZoneSummary({ rows, layer, selected, onSelect }: { rows: ZoneRow[]; lay
               >
                 <span className={cn('truncate font-semibold', r.zoneId === 'counter' && 'text-brand')}>{r.label}</span>
                 <span className="h-3 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <span className="block h-full rounded-full" style={{ width: `${max > 0 ? (v / max) * 100 : 0}%`, background: heatCss(level) }} />
+                  <span className="block h-full rounded-full" style={{ width: `${max > 0 ? (v / max) * 100 : 0}%`, background: time ? heatCss(level) : '#5f7d75' }} />
                 </span>
                 <span className="tnum text-right font-semibold whitespace-nowrap">
                   {time ? durationLabel(r.dwellMs) : `${r.visits} · ${pct(r.share)}`}
@@ -547,5 +602,5 @@ function mapLabel({ heat, layout, atMs }: CafeMapProps, layer: MapLayer, rows: Z
   }
   const h = heat.heatmap
   if (!h) return 'Where people spent time: not available'
-  return `Where people spent time, 0:00 to ${clockLabel(h.included_until_ms)}${layout ? ', over an approximate café layout; the staff side of the counter is hidden' : ''}. Darker, redder areas mean more time.`
+  return `Where people spent time, 0:00 to ${clockLabel(h.included_until_ms)}${layout ? ', over an approximate café layout; the staff side of the counter is hidden' : ''}. Darker, redder squares mean more time; white means none.`
 }

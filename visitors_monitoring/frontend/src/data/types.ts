@@ -22,6 +22,8 @@ export interface TableMeta {
   tableId: string
   zone: string | null
   seats: number | null
+  /** Stage 8B: the producer monitors this table for occupancy only (no dirty alerts). */
+  occupancyOnly?: boolean
 }
 
 export type TableShape = 'square' | 'round'

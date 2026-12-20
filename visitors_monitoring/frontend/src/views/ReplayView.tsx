@@ -4,210 +4,32 @@ import { Badge } from '@/components/ui/badge'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { DataGate } from '@/components/app/DataState'
 import { EventLog } from '@/components/app/EventLog'
-import { AttachFootageDialog, FootageStage, type Footage } from '@/components/app/FootageStage'
 import { KpiStrip } from '@/components/app/Kpis'
 import { ReplayTransport } from '@/components/app/ReplayTransport'
 import { SharedSessionBar } from '@/components/app/SharedSessionBar'
 import { ScopeLine } from '@/components/app/ScopeLine'
+import { TableStage } from '@/components/app/TableStage'
+import { useTableFocus } from '@/components/app/tableFocus'
 import { DoorReplay } from '@/views/replay/DoorReplay'
-import { TableScene } from '@/components/app/TableScene'
 import { TaskQueue } from '@/components/app/TaskQueue'
-import { tableKey } from '@/domain/events'
+import { useCleaningDemo } from '@/demo/DemoProvider'
+import { isVisitorEvent } from '@/domain/events'
 import { clockLabel, durationLabel, tableName } from '@/domain/format'
-import type { IncidentView, TableView } from '@/domain/projection'
+import { isEnded } from '@/domain/projection'
 import { useSession } from '@/state/session'
-import { catalogEntry, type MediaEntry } from '@/data/api/catalog'
-import { useMediaAvailability } from '@/data/api/useMediaAvailability'
-import { Button } from '@/components/ui/button'
-import { Film } from 'lucide-react'
 
 type Panel = 'staff' | 'manager'
 
-const NO_MEDIA: MediaEntry[] = []
-
-interface FocusState {
-  table: TableView | undefined
-  incident: IncidentView | undefined
-  phase: string
-  tone: 'good' | 'check' | 'progress' | 'unknown' | 'free'
-  dot: string
-}
-
-function useFocus(): FocusState | null {
-  const { run, projection } = useSession()
-  if (!run || !projection || !run.focusTableId) return null
-  const table = projection.tables.get(tableKey(run.runId, run.cameraId, run.focusTableId))
-  const forTable = projection.incidents.filter((i) => i.tableId === run.focusTableId)
-  const incident = forTable.find((i) => i.status !== 'resolved') ?? forTable.at(-1)
-  const at = projection.atMs
-  if (incident && incident.status !== 'resolved') {
-    const since = `${clockLabel(at - incident.openedAtMs)} since alert`
-    if (incident.cameraUnavailable) {
-      const lost = table?.reason === 'camera_dropout'
-      return { table, incident, phase: `${lost ? 'Camera view lost' : 'State unknown'} · ${since}`, tone: 'unknown', dot: '#c3ccd0' }
-    }
-    if (incident.status === 'acknowledged') return { table, incident, phase: 'In progress · waiting for a clear surface', tone: 'progress', dot: '#c9c2f5' }
-    if (incident.status === 'completed') return { table, incident, phase: 'Marked cleaned · waiting for the camera', tone: 'good', dot: '#b2f0cd' }
-    if (incident.status === 'verify_review') return { table, incident, phase: 'Review · camera still sees it uncleared', tone: 'check', dot: '#ffbc75' }
-    if (incident.status === 'review') return { table, incident, phase: 'Review · guests seated before clearing', tone: 'unknown', dot: '#c3ccd0' }
-    return { table, incident, phase: `Needs clearing · ${since}`, tone: 'check', dot: '#ffbc75' }
-  }
-  switch (table?.state) {
-    case 'occupied':
-      return { table, incident, phase: 'Occupied', tone: 'good', dot: '#b2f0cd' }
-    case 'dirty':
-      return { table, incident, phase: 'Vacant · dishes left on the table', tone: 'check', dot: '#ffbc75' }
-    case 'clear':
-      return incident?.resolvedAtMs != null
-        ? { table, incident, phase: 'Clear · confirmed by camera', tone: 'good', dot: '#b2f0cd' }
-        : { table, incident, phase: 'Available', tone: 'free', dot: '#b2f0cd' }
-    default:
-      // Never observed yet, versus unknown after an observation (only a dropout reason means the view was lost).
-      if (!table || table.sinceMs === null) return { table, incident, phase: 'Waiting for first observation', tone: 'unknown', dot: '#c3ccd0' }
-      return {
-        table,
-        incident,
-        phase: table.reason === 'camera_dropout' ? 'Unknown · camera view lost' : 'Unknown · state not reliable',
-        tone: 'unknown',
-        dot: '#c3ccd0',
-      }
-  }
-}
-
-function Stage() {
-  const { run, sourceKind } = useSession()
-  const focus = useFocus()
-  const runKey = `${sourceKind}:${run?.runId ?? ''}:${run?.cameraId ?? ''}`
-  const [attached, setAttached] = useState<{ key: string; footage: Footage } | null>(null)
-  const footage = attached && attached.key === runKey ? attached.footage : null
-  const setFootage = (f: Footage | null) => setAttached(f ? { key: runKey, footage: f } : null)
-  // The object URL belongs to this state: revoke it when replaced, detached or unmounted.
-  useEffect(() => {
-    if (!footage) return
-    return () => {
-      if (footage.url.startsWith('blob:')) URL.revokeObjectURL(footage.url)
-    }
-  }, [footage])
-  const entry = sourceKind === 'api' ? catalogEntry(run?.runId) : undefined
-  const media = entry?.media ?? NO_MEDIA
-  const avail = useMediaAvailability(media)
-  // Renders whose burned-in counters disagree with the API open only from Details.
-  const offered = avail.offered.filter((m) => !m.conflictingCounters)
-  const { missing, checking } = avail
-  if (!run) return null
-
-  const target = { runId: run.runId, cameraId: run.cameraId, geometry: run.geometry, verifiedMedia: media }
-  const footageAllowed = run.geometry !== null || sourceKind === 'api'
-  if (footage && footageAllowed) {
-    return <FootageStage footage={footage} target={target} onDetach={() => setFootage(null)} />
-  }
-  return (
-    <div className="relative h-full w-full" data-testid="scene" data-state={focus?.table?.state ?? 'none'}>
-      {focus ? (
-        <TableScene
-          state={focus.table?.state ?? 'unknown'}
-          observed={(focus.table?.sinceMs ?? null) !== null}
-          cameraLost={focus.table?.reason === 'camera_dropout'}
-          accent={focus.tone}
-          className="absolute inset-0"
-        />
-      ) : (
-        <div className="grid h-full place-items-center bg-muted p-6 text-center text-muted-foreground">
-          <div className="flex max-w-sm flex-col items-center gap-3">
-            {entry?.synthetic && (
-              <Badge variant="sample" data-testid="synthetic-badge">
-                Synthetic sample · not camera data
-              </Badge>
-            )}
-            <p className="text-[17px] font-semibold text-foreground">No table events in this run</p>
-            <p className="text-sm" data-testid="media-state" data-media={checking ? 'checking' : offered.length ? 'available' : missing.length ? 'missing' : 'none'}>
-              {offered.length
-                ? 'Play the verified recording to follow this run.'
-                : missing.length && !checking
-                  ? 'The verified recording of this run is not on this machine (it stays local and is never committed). Open Manager for its visitor events.'
-                  : entry?.synthetic
-                    ? 'This synthetic sample has no footage. Open Manager for its visitor events and movement heatmap.'
-                    : 'Open Manager for its visitor events.'}{' '}
-              Nothing is illustrated without table events.
-            </p>
-            {offered.map((m) => (
-              <Button
-                key={m.file}
-                size="lg"
-                variant={m.offsetMs === 0 ? 'default' : 'outline'}
-                className={m.offsetMs === 0 ? '' : 'hidden sm:inline-flex'}
-                onClick={() => setFootage({ url: `/local-media/${m.file}`, name: m.file, offsetMs: m.offsetMs, verified: true, expected: m })}
-              >
-                <Film data-icon="inline-start" />
-                {m.offsetMs === 0 ? 'Play the recording' : m.label}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
-      {focus && (
-        <div className="absolute top-3 left-3 flex flex-wrap gap-2 sm:top-4 sm:left-4">
-          <span className="rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-primary-foreground">Illustration, not camera footage</span>
-        </div>
-      )}
-      {focus && run.focusTableId && (
-        <SceneClock tableId={run.focusTableId} />
-      )}
-      {focus && (
-        <p
-          className="absolute bottom-3 left-1/2 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-xl bg-primary px-4 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-lg sm:bottom-5 sm:text-[17px]"
-          data-testid="scene-status"
-        >
-          <span aria-hidden="true" className="size-3 shrink-0 rounded-full transition-colors duration-200" style={{ background: focus.dot }} />
-          <span className="truncate">{focus.phase}</span>
-        </p>
-      )}
-      {/* Announce phase changes only, not the ticking timer. */}
-      <p className="sr-only" aria-live="polite">
-        {focus ? focus.phase.split(' · ')[0] : ''}
-      </p>
-      {footageAllowed && (
-        <div className="absolute right-3 bottom-3 flex flex-col items-end gap-2">
-          {(focus ? offered : []).map((m) => (
-            <Button
-              key={m.file}
-              size="lg"
-              className={m.offsetMs === 0 ? '' : 'bg-card/95 text-foreground hover:bg-card'}
-              variant={m.offsetMs === 0 ? 'default' : 'outline'}
-              onClick={() => setFootage({ url: `/local-media/${m.file}`, name: m.file, offsetMs: m.offsetMs, verified: true, expected: m })}
-            >
-              <Film data-icon="inline-start" />
-              {m.offsetMs === 0 ? 'Play the recording' : m.label}
-            </Button>
-          ))}
-          <div className="hidden xl:block">
-            <AttachFootageDialog target={target} onAttach={setFootage} />
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function SceneClock({ tableId }: { tableId: string }) {
-  const { clock } = useSession()
-  return (
-    <span className="tnum absolute top-3 right-3 rounded-lg bg-primary px-3 py-1.5 text-[14px] font-semibold text-primary-foreground sm:top-4 sm:right-4">
-      <span className="hidden sm:inline">{tableName(tableId)} · </span>
-      {clockLabel(clock.atMs)}
-    </span>
-  )
-}
 
 function FocusTiming() {
   const { run, projection } = useSession()
-  const focus = useFocus()
+  const focus = useTableFocus()
   if (!run || !projection || !focus || !run.focusTableId) return null
   const at = projection.atMs
   const inc = focus.incident
   const dirtySince = focus.table?.dirtySinceMs ?? null
   const vacant = focus.table?.state === 'dirty' && dirtySince !== null ? at - dirtySince : null
-  const sinceAlert = inc && inc.status !== 'resolved' ? at - inc.openedAtMs : null
+  const sinceAlert = inc && !isEnded(inc.status) ? at - inc.openedAtMs : null
   const cleared = inc?.resolvedAtMs != null ? inc.resolvedAtMs - inc.openedAtMs : null
   return (
     <section
@@ -229,7 +51,7 @@ function FocusTiming() {
           <dd className="tnum text-[26px] font-bold tracking-[-0.03em]">{vacant === null ? '—' : clockLabel(vacant)}</dd>
         </div>
         <div>
-          <dt className="text-[13px] text-muted-foreground">{cleared !== null && sinceAlert === null ? 'Alert to confirmed clear' : 'Time since alert'}</dt>
+          <dt className="text-[13px] text-muted-foreground">{cleared !== null && sinceAlert === null ? 'Alert to camera confirmation' : 'Time since alert'}</dt>
           <dd className="tnum text-[26px] font-bold tracking-[-0.03em]">
             {sinceAlert !== null ? clockLabel(sinceAlert) : cleared !== null ? durationLabel(cleared) : '—'}
           </dd>
@@ -240,10 +62,41 @@ function FocusTiming() {
   )
 }
 
+/** Stage 8B: door and counter events of the same verified recording, up to the playhead. */
+function DoorActivity() {
+  const { run, projection } = useSession()
+  if (!run || !projection) return null
+  const visitors = run.timeline.events.filter(isVisitorEvent)
+  if (visitors.length === 0) return null
+  const upTo = visitors.filter((e) => e.ts_ms <= projection.atMs)
+  const count = (type: string) => upTo.filter((e) => e.type === type).length
+  return (
+    <section className="rounded-2xl border p-4" data-testid="door-activity" aria-label="Door and counter, same recording">
+      <h3 className="text-[15px] font-bold">Door and counter · same recording</h3>
+      <dl className="tnum mt-2 grid grid-cols-3 gap-2 text-center">
+        <div>
+          <dt className="text-xs text-muted-foreground">Entries</dt>
+          <dd className="text-[22px] font-bold" data-testid="door-entries">{count('entered')}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">Exits</dt>
+          <dd className="text-[22px] font-bold" data-testid="door-exits">{count('exited')}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">Counter visits</dt>
+          <dd className="text-[22px] font-bold" data-testid="door-counter">{count('cashier_visited')}</dd>
+        </div>
+      </dl>
+      <p className="mt-2 text-xs text-muted-foreground">Visitor events on the same timeline as the tables (recording identity verified at import).</p>
+    </section>
+  )
+}
+
 function LeftPanel() {
+  const shiftReplay = useCleaningDemo().active // session controls live in Details during the shift replay
   const { projection } = useSession()
   const [panel, setPanel] = useState<Panel>('staff')
-  const active = projection?.incidents.filter((i) => i.status !== 'resolved').length ?? 0
+  const active = projection?.incidents.filter((i) => !isEnded(i.status)).length ?? 0
   return (
     <section aria-labelledby="panel-title" className="flex h-full min-h-0 flex-col gap-3 rounded-2xl border bg-card p-4">
       <h2 id="panel-title" className="sr-only">
@@ -270,7 +123,7 @@ function LeftPanel() {
       <div className="-mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
         {panel === 'staff' ? (
           <div className="flex flex-col gap-4">
-            <SharedSessionBar />
+            {!shiftReplay && <SharedSessionBar />}
             <TaskQueue compact />
             <EventLog limit={5} />
           </div>
@@ -278,6 +131,7 @@ function LeftPanel() {
           <div className="flex flex-col gap-3">
             <FocusTiming />
             <KpiStrip compact />
+            <DoorActivity />
           </div>
         )}
       </div>
@@ -289,6 +143,7 @@ let autoplayed = false
 
 export function ReplayView() {
   const { run, clock, sourceKind } = useSession()
+  const demo = useCleaningDemo()
 
   // Like the design reference, the presentation starts playing at 5x once per page
   // load. ?autoplay=0 or reduced motion keeps it paused.
@@ -336,7 +191,8 @@ export function ReplayView() {
               <LeftPanel />
             </div>
             <div className="order-1 aspect-[780/439] min-w-0 min-h-0 overflow-hidden rounded-2xl border bg-card lg:order-2 lg:aspect-auto">
-              <Stage />
+              {/* The cleaning demo never puts its scripted tasks over real footage. */}
+              <TableStage allowFootage={!demo.active} />
             </div>
           </div>
         )}

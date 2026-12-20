@@ -3,6 +3,10 @@
 All events below are SYNTHETIC regression fixtures written for these tests. They
 reuse the T04 timing of Otabek's sample (dirty 31 s, alert 76 s, camera clear 119 s)
 where that is the point of the test, and are labelled `syn_*` otherwise.
+
+Stage 8B.1: these are the camera-verification rules, so every call here switches
+`camera_verification` on. The MVP default (the employee's completion closes the task)
+is tested in test_stage8b1_mvp.py.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -49,6 +53,9 @@ def ev(kind: str, ts: int, table: str = "T04", inc: str | None = None, **extra: 
         data["incident_id"] = inc or f"inc_{table}"
         if kind != "review_needed":
             data.setdefault("duration_ms", 1000)
+        if kind == "cleaning_resolved":
+            # The producer's clearance rule; only this reason is a camera confirmation.
+            data.setdefault("reason", "sustained_clear_verified")
     return parse_event(data)
 
 
@@ -140,7 +147,9 @@ def test_verification_matrix(
     status: str,
     review_since: int | None,
 ) -> None:
-    v = verification_state(completion(done) if done else None, resolved, camera, as_of)
+    v = verification_state(
+        completion(done) if done else None, resolved, camera, as_of, camera_verification=True
+    )
 
     assert v.status == status
     assert v.review_since_ms == review_since
@@ -163,7 +172,7 @@ def test_camera_state_at_is_inclusive_and_ordered() -> None:
 
 def refused(existing: list[IncidentAction], r: ActionRequest, events: list[Event] = T04) -> str:
     with pytest.raises(InvalidIncidentActionError) as err:
-        check_action(facts_of(events), existing, r)
+        check_action(facts_of(events), existing, r, camera_verification=True)
     return err.value.reason
 
 
@@ -173,7 +182,8 @@ def test_completion_needs_a_visible_claim_by_the_same_actor() -> None:
     assert refused([], req("staff_completed", 85_000)) == "not_assigned"
     assert refused([claim], req("staff_completed", 79_000)) == "not_assigned"
     assert refused([claim], req("staff_completed", 85_000, actor="staff-B")) == "not_assignee"
-    check_action(facts_of(T04), [claim], req("staff_completed", 85_000))  # allowed
+    # allowed:
+    check_action(facts_of(T04), [claim], req("staff_completed", 85_000), camera_verification=True)
 
 
 def test_completion_is_once_and_blocks_a_later_review() -> None:
@@ -196,7 +206,7 @@ def test_completion_after_still_in_use_is_allowed() -> None:
         stored(req("acknowledge", 80_000), 0),
         stored(req("still_in_use", 82_000, actor="staff-B"), 1),
     ]
-    check_action(facts_of(T04), existing, req("staff_completed", 90_000))
+    check_action(facts_of(T04), existing, req("staff_completed", 90_000), camera_verification=True)
 
 
 # --- incident_state over the replay timeline ----------------------------------------------
@@ -207,7 +217,7 @@ def test_full_flow_with_review_then_late_camera_verification() -> None:
     f = facts_of(T04)
 
     def at(t: int) -> Any:
-        return incident_state(f, "s1", actions, t)
+        return incident_state(f, "s1", actions, t, camera_verification=True)
 
     assert at(79_000).staff_status == "open_unassigned"
     assert at(79_000).hidden_later_actions == 2
@@ -234,7 +244,7 @@ def test_full_flow_with_review_then_late_camera_verification() -> None:
 def test_completion_within_grace_is_verified_without_review() -> None:
     actions = [stored(req("acknowledge", 80_000), 0), stored(req("staff_completed", 95_000), 1)]
 
-    final = incident_state(facts_of(T04), "s1", actions, 119_000)
+    final = incident_state(facts_of(T04), "s1", actions, 119_000, camera_verification=True)
 
     assert final.verification.status == "verified"
     assert final.verification.review_since_ms is None
@@ -253,7 +263,7 @@ def test_unavailable_camera_keeps_the_manual_completion_and_raises_no_review() -
     ]
     f = facts_of(events, "inc_T09")
 
-    later = incident_state(f, "s1", actions, 300_000)
+    later = incident_state(f, "s1", actions, 300_000, camera_verification=True)
 
     assert later.staff_status == "staff_completed"
     assert later.verification.status == "unavailable"
@@ -289,7 +299,7 @@ def board(events: list[Event], actions: list[IncidentAction], as_of: int, **kw: 
         actions,
         table_states=states,
         verification_grace_ms=GRACE,
-        **kw,
+        **{"camera_verification": True, **kw},
     )
 
 

@@ -1,4 +1,4 @@
-import { BarChart3, ListChecks, MonitorPlay, PanelRightOpen } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, ListChecks, MonitorPlay, PanelRightOpen } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -6,28 +6,54 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { catalogEntry, RUN_CATALOG } from '@/data/api/catalog'
 import { reconcile } from '@/data/api/reconcile'
 import { useSession } from '@/state/session'
+import { RESTAURANT } from '@/config/restaurant'
+import { effectiveRole, ROLE_LABEL, roleNav, setStoredRole, useStoredRole, type Role } from '@/state/role'
+import { RestaurantMark } from '@/views/RoleLanding'
 import type { View } from '@/views/routes'
 import { DetailsPanel } from './DetailsPanel'
 
-const NAV: { view: View; label: string; icon: typeof ListChecks }[] = [
-  { view: 'staff', label: 'Staff', icon: ListChecks },
-  { view: 'manager', label: 'Manager', icon: BarChart3 },
-  { view: 'replay', label: 'Replay', icon: MonitorPlay },
-]
+const ICON: Record<View, typeof ListChecks> = { staff: ListChecks, manager: BarChart3, replay: MonitorPlay }
 
-export function Logo() {
+export function Logo({ role }: { role: Role }) {
   return (
-    <a href="#/replay" className="flex shrink-0 items-center rounded-lg px-0.5" aria-label="RYM home" translate="no">
-      <span className="text-[26px] leading-none font-black tracking-[-0.06em] text-foreground">RYM</span>
+    <a href={`#/${role === 'staff' ? 'staff' : 'manager'}`} className="flex min-w-0 shrink items-center gap-3 rounded-lg px-0.5" aria-label={`${RESTAURANT.name} · RYM home`}>
+      <RestaurantMark />
+      <span className="hidden truncate text-[15px] font-semibold text-muted-foreground lg:inline" data-testid="header-restaurant">
+        {RESTAURANT.name}
+      </span>
     </a>
   )
 }
 
-export function ViewNav({ view, className }: { view: View; className?: string }) {
+/** Discreet role switch: back to the role choice (nothing else is cleared). */
+function RoleSwitch({ role }: { role: Role }) {
   return (
-    <nav aria-label="Views" className={cn('rounded-xl bg-secondary p-1', className)}>
-      <ul className="grid grid-cols-3 gap-1">
-        {NAV.map(({ view: v, label, icon: Icon }) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-muted-foreground"
+      onClick={() => {
+        setStoredRole(null)
+        window.location.assign('/')
+      }}
+      data-testid="role-switch"
+      title="Switch role"
+    >
+      <ArrowLeftRight data-icon="inline-start" />
+      <span>{ROLE_LABEL[role]}</span>
+      <span className="sr-only">: switch role</span>
+    </Button>
+  )
+}
+
+export function ViewNav({ view, role, className }: { view: View; role: Role; className?: string }) {
+  const nav = roleNav(role)
+  return (
+    <nav aria-label="Views" className={cn('rounded-xl bg-secondary p-1', className)} data-role={role}>
+      <ul className={cn('grid gap-1', nav.length === 2 ? 'grid-cols-2' : 'grid-cols-1')}>
+        {nav.map(({ view: v, label }) => {
+          const Icon = ICON[v]
+          return (
           <li key={v}>
             <a
               href={`#/${v}`}
@@ -41,7 +67,8 @@ export function ViewNav({ view, className }: { view: View; className?: string })
               {label}
             </a>
           </li>
-        ))}
+          )
+        })}
       </ul>
     </nav>
   )
@@ -142,18 +169,20 @@ export function DetailsButton() {
 }
 
 export function AppHeader({ view }: { view: View }) {
+  const role = effectiveRole(useStoredRole(), view)
   return (
     <header className="border-b bg-card">
       <div className="mx-auto flex h-16 max-w-[1720px] items-center gap-3 px-4 sm:px-6 lg:px-8">
-        <Logo />
-        <ViewNav view={view} className="mx-auto hidden w-[420px] md:block" />
-        <div className="ml-auto flex items-center gap-2 md:ml-0">
-          <ScenarioPicker className="max-w-[56vw]" />
+        <Logo role={role} />
+        <ViewNav view={view} role={role} className="mx-auto hidden w-[340px] md:block" />
+        <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+          <RoleSwitch role={role} />
+          <ScenarioPicker className="hidden max-w-[40vw] sm:flex" />
           <DetailsButton />
         </div>
       </div>
       <div className="border-t px-4 py-2 md:hidden">
-        <ViewNav view={view} />
+        <ViewNav view={view} role={role} />
       </div>
     </header>
   )

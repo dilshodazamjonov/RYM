@@ -37,8 +37,8 @@ async function openAt(page: Page, t: number, view: 'staff' | 'replay' | 'manager
   if (session) await expect(page.getByTestId('shared-session').first()).toHaveAttribute('data-session', session, { timeout: 10_000 })
 }
 
-async function startSession(page: Page): Promise<string> {
-  await page.getByRole('button', { name: /Start shared session|New clean session/ }).first().click()
+async function startSession(page: Page, click = true): Promise<string> {
+  if (click) await page.getByRole('button', { name: /Start shared session|New clean session/ }).first().click()
   const bar = page.getByTestId('shared-session').first()
   await expect(bar).toHaveAttribute('data-session', /^rs_/, { timeout: 10_000 })
   return (await bar.getAttribute('data-session')) as string
@@ -181,7 +181,7 @@ test('a write that times out is retried with the same idempotency key and stored
   const b = await newClient(browser, 'staff-bravo')
   await openAt(b.page, 90000, 'staff', session)
   await expect(t04(b.page)).toHaveAttribute('data-status', 'review')
-  await expect(t04(b.page).getByTestId('task-label')).toContainText('Review: still in use')
+  await expect(t04(b.page).getByTestId('task-label')).toContainText('Needs review · still in use')
   expect(a.errors.filter((e) => !/ERR_CONNECTION|Failed to load/.test(e))).toEqual([])
   await a.ctx.close()
   await b.ctx.close()
@@ -214,7 +214,10 @@ test('a clean session starts empty and leaves the earlier one intact', async ({ 
   await openAt(a.page, 80000, 'staff', first)
   await t04(a.page).getByRole('button', { name: 'I’ll take it' }).click()
   await expect(t04(a.page)).toHaveAttribute('data-status', 'acknowledged')
-  const second = await startSession(a.page)
+  await a.page.getByRole('button', { name: /Start shared session|New clean session/ }).first().click()
+  // Wait for the new session to replace the first one before reading it (no race on the old id).
+  await expect(a.page.getByTestId('shared-session').first()).not.toHaveAttribute('data-session', first, { timeout: 10_000 })
+  const second = await startSession(a.page, false)
   expect(second).not.toBe(first)
   await openAt(a.page, 90000, 'staff', second)
   await expect(t04(a.page)).toHaveAttribute('data-status', 'open')
@@ -252,9 +255,9 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     return api(request, `/api/v1/runs/${D}/analytics/heatmap?as_of_ms=${asOf}&from_ms=0&grid_w=32&grid_h=18&camera_id=G421`)
   }
   /**
-   * Time spent (Stage 7): the map's smooth field is built from exactly the API's grid for the same
-   * instant, with the cells whose centre lies inside the service counter (x < 0.18, y >= 0.6)
-   * zeroed as a drawing mask only. Traffic shows the API's qualified counter stays on the counter.
+   * Time spent (Stage 8D): one sharp cell per API grid cell for the same instant; the cells whose
+   * centre lies inside the service counter (x < 0.18, y >= 0.6) are hidden as a drawing mask only.
+   * Visits by area shows the API's qualified counter stays on the counter.
    */
   async function expectMapMatchesApi(page: Page, request: APIRequestContext, asOf: number) {
     const h = await heatAt(request, asOf)
@@ -270,10 +273,12 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     )
     expect(nonEmpty).toBeGreaterThan(masked)
     if ((await page.getByTestId('cafe-map').getAttribute('data-layer')) !== 'time') await page.getByTestId('layer-time').click()
-    const cells = page.getByTestId('heat-field')
+    const cells = page.getByTestId('heat-cells')
     await expect(cells).toHaveAttribute('data-total', String(h.total_person_seconds), { timeout: 10_000 })
     await expect(cells).toHaveAttribute('data-grid', '32x18')
     await expect(cells).toHaveAttribute('data-masked', String(masked))
+    await expect(cells).toHaveAttribute('data-heat-cells', String(nonEmpty - masked))
+    await expect(cells.locator('rect[data-v]')).toHaveCount(nonEmpty - masked)
     await expect(page.getByTestId('heatmap-scope')).toContainText(`00:00–${clock(asOf)}`)
     // The map's counter figure is the counter visit events at the same instant (the card's figure).
     await expect(page.getByTestId('map-counter-visits')).toHaveText(String((await visitorsAt(request, asOf)).cashier_visit_events))
@@ -285,7 +290,7 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     return [await page.getByTestId('kpi-entries').getAttribute('data-value'), await page.getByTestId('kpi-counter').getAttribute('data-value')]
   }
 
-  test('direct Manager visit: full period, traffic over the café layout, plain business wording', async ({ page, request }) => {
+  test('direct Manager visit: full period, time spent over the café layout, plain business wording', async ({ page, request }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
@@ -295,17 +300,17 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     await expect.poll(() => figures(page)).toEqual(['2', '11'])
     await expect(page.getByTestId('kpi-entries')).toContainText('Right entrance')
     await expect(page.getByTestId('kpi-counter')).toContainText('Includes repeat visits')
-    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'traffic')
+    await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'time')
     await expect(page.getByTestId('cafe-layout')).toBeVisible()
     await expect(page.getByText('Approximate café layout')).toBeVisible()
-    await expect(page.getByText('Fewer visits', { exact: true })).toBeVisible()
-    await expect(page.getByText('More visits', { exact: true })).toBeVisible()
-    await expect(page.getByTestId('map-note')).toContainText('not unique customers')
-    await expect(page.getByTestId('map-counter')).toBeVisible()
-    await page.getByTestId('layer-time').click()
     await expect(page.getByText('Less time', { exact: true })).toBeVisible()
     await expect(page.getByText('More time', { exact: true })).toBeVisible()
     await expect(page.getByTestId('map-note')).toContainText('The staff side of the counter is hidden.')
+    await expect(page.getByTestId('map-counter')).toBeVisible()
+    await page.getByTestId('layer-traffic').click()
+    await expect(page.getByTestId('traffic-legend')).toHaveText('Labels: recorded visits per area, not positions')
+    await expect(page.getByTestId('heat-legend')).toHaveCount(0)
+    await expect(page.getByTestId('map-note')).toContainText('not unique customers')
     await expectMapMatchesApi(page, request, 300000)
     // Latest five relevant events, newest first, plus Show all.
     const items = page.getByTestId('activity-list').locator('li')
@@ -386,7 +391,7 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     await expect(items).toHaveCount(13)
   })
 
-  test('Traffic, Time spent and Camera views keep the playhead and session', async ({ page }) => {
+  test('Time spent, Visits by area and Camera views keep the playhead and session', async ({ page }) => {
     await openAt(page, 182000, 'manager', undefined, D, 'G421')
     const url = new URL(page.url())
     await page.getByRole('radio', { name: 'Camera' }).click()
@@ -401,16 +406,16 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     // Outside the clip the camera layer says so and offers to go there.
     await page.getByRole('radio', { name: 'Time spent' }).click()
     await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
-    await expect(page.getByTestId('heat-field')).toBeVisible()
+    await expect(page.getByTestId('heat-cells')).toBeVisible()
     await expect(page.getByTestId('map-counter')).toBeVisible()
-    expect(new URL(page.url()).searchParams.get('layer')).toBe('time')
-    await page.getByRole('radio', { name: 'Traffic' }).click()
+    expect(new URL(page.url()).searchParams.get('layer')).toBeNull() // the default view needs no parameter
+    await page.getByRole('radio', { name: 'Visits by area' }).click()
     await expect(page.getByTestId('cafe-map')).toHaveAttribute('data-layer', 'traffic')
-    await expect(page.getByTestId('heat-field')).toHaveCount(0)
+    await expect(page.getByTestId('heat-cells')).toHaveCount(0)
     await expect(page.getByTestId('traffic-areas')).toBeVisible()
     await expect(page.getByTestId('cafe-layout')).toBeVisible()
     await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveAttribute('aria-valuenow', '182000')
-    expect(new URL(page.url()).searchParams.get('layer')).toBeNull()
+    expect(new URL(page.url()).searchParams.get('layer')).toBe('traffic')
     await openAt(page, 60000, 'manager', undefined, D, 'G421')
     await page.getByRole('radio', { name: 'Camera' }).click()
     await expect(page.getByTestId('camera-unavailable')).toContainText('covers 02:52–03:50 only')
@@ -460,7 +465,7 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
       const ctx = await browser.newContext({ viewport: { width: w, height: hgt } })
       const page = await ctx.newPage()
       await page.goto(`/?source=api&run=${D}&camera=G421#/manager`)
-      await expect(page.getByTestId('traffic-areas')).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByTestId('heat-cells')).toBeVisible({ timeout: 15_000 })
       const frame = (await page.getByTestId('map-frame').boundingBox())!
       // Inner box (inside the 1 px border): the SVG, heat grid and labels share it exactly.
       const inner = await page.getByTestId('map-frame').evaluate((el) => ({ w: el.clientWidth, h: el.clientHeight }))
@@ -489,9 +494,12 @@ test.describe('café recording, pipeline D (6D Manager and Replay)', () => {
     await expect(page.getByTestId('cafe-layout')).toBeVisible({ timeout: 15_000 })
     // Hall keeps its table metrics and staff workflow.
     await page.goto(`/?source=api&run=demo1&camera=hall&n=h#/manager`)
-    await expect(page.getByTestId('kpi-alert-to-resolution')).toContainText('43', { timeout: 10_000 })
+    // Stage 8B.1: the camera-confirmation figure is shown only with camera verification on (off by default).
+    await expect(page.getByTestId('kpi-unresolved')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId('workflow-panel')).toBeVisible()
+    await expect(page.getByTestId('kpi-alert-to-resolution')).toHaveCount(0)
     await expect(page.getByTestId('cafe-map')).toHaveCount(0)
-    await expect(page.getByTestId('scope-text')).toHaveText('Table sample · Recorded · 2 min · Full period')
+    await expect(page.getByTestId('scope-text')).toHaveText('Hall demo · Illustrative · 2 min · Full period')
   })
 })
 

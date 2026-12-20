@@ -1,13 +1,13 @@
 /**
- * Stage 7 heatmap redesign: colour ramp, smoothed display field with the counter mask, zone
- * traffic rows and layer URLs. Zone figures below are the REAL Stage 4C pipeline D export
+ * Stage 7 heatmap redesign (updated for Stage 8D): colour ramp, counter mask, zone traffic rows
+ * and layer URLs. The 8D cell grid itself is covered by cafe8d.test.ts. Zone figures below are the REAL Stage 4C pipeline D export
  * (s4c_main_D_botsort_R, whole recording; outputs/analytics/stage_7/counter_coverage_s4c_main_D.json).
  */
 import { describe, expect, it } from 'vitest'
 import { parseMapLayer } from '@/components/app/mapLayer'
 import type { Heatmap, Journeys } from '@/data/api/analytics'
 import { G421_LAYOUT, boundingRect, maskedByCounter, trafficAreas } from '@/data/layouts/g421'
-import { HEAT_RAMP, fieldPixels, heatRgb, smoothField } from '@/data/layouts/heatScale'
+import { HEAT_RAMP, heatRgb, timeGrid } from '@/data/layouts/heatScale'
 import { trafficHeadline, zoneRows } from '@/domain/zoneTraffic'
 
 /** WCAG relative luminance, enough to check that the ramp darkens monotonically. */
@@ -19,41 +19,41 @@ function luminance([r, g, b]: readonly number[]): number {
   return 0.2126 * lin(r!) + 0.7152 * lin(g!) + 0.0722 * lin(b!)
 }
 
-describe('cold-to-hot ramp', () => {
-  it('darkens monotonically from cold to hot (readable in greyscale)', () => {
+describe('white-to-deep-red ramp', () => {
+  it('darkens monotonically from none to most (readable in greyscale)', () => {
     const steps = Array.from({ length: 41 }, (_, i) => luminance(heatRgb(i / 40)))
     for (let i = 1; i < steps.length; i += 1) expect(steps[i]!).toBeLessThan(steps[i - 1]!)
-    expect(HEAT_RAMP[0]![1][2]).toBeGreaterThan(HEAT_RAMP[0]![1][0]) // the cold end is bluish
+    expect(HEAT_RAMP[0]![1]).toEqual([255, 255, 255]) // zero is white
     expect(HEAT_RAMP.at(-1)![1][0]).toBeGreaterThan(HEAT_RAMP.at(-1)![1][2]) // the hot end is red
   })
 })
 
-describe('smoothed time field', () => {
+describe('time cells and the counter mask', () => {
   const W = 32
   const H = 18
   const empty = () => Array.from({ length: H }, () => Array<number>(W).fill(0))
 
-  it('keeps hidden (staff-side) time from bleeding onto the customer side', () => {
+  it('keeps hidden (staff-side) time off the customer side and in the total', () => {
     const cells = empty()
     // Time inside the solid counter (col 2, row 14: centre x 0.08, y 0.81) only.
     cells[14]![2] = 50
     expect(maskedByCounter(G421_LAYOUT, 2, 14, W, H)).toBe(true)
-    const field = smoothField(cells, 6, 3, (c, r) => maskedByCounter(G421_LAYOUT, c, r, W, H))
-    expect(field.max).toBe(0)
-    expect(fieldPixels(field).some((v) => v !== 0)).toBe(false)
+    const g = timeGrid({ grid: { width: W, height: H }, cells }, (c, r) => maskedByCounter(G421_LAYOUT, c, r, W, H))
+    expect(g.max).toBe(0)
+    expect(g.counts.heat).toBe(0)
+    expect(g.total).toBe(50)
+    expect(g.hiddenTotal).toBe(50)
+    expect(g.drawnTotal).toBe(0)
   })
 
-  it('peaks where the API cell is and does not invent mass elsewhere', () => {
+  it('colours exactly the API cell and nothing around it', () => {
     const cells = empty()
     cells[9]![20] = 30
-    const field = smoothField(cells, 6, 3)
-    let best = 0
-    for (let i = 1; i < field.values.length; i += 1) if (field.values[i]! > field.values[best]!) best = i
-    const x = best % field.width
-    const y = Math.floor(best / field.width)
-    expect(Math.floor(x / 6)).toBe(20)
-    expect(Math.floor(y / 6)).toBe(9)
-    expect(field.values[0]).toBe(0) // far corner stays empty
+    const g = timeGrid({ grid: { width: W, height: H }, cells })
+    const hot = g.cells.filter((c) => c.state === 'heat')
+    expect(hot).toHaveLength(1)
+    expect(hot[0]).toMatchObject({ col: 20, row: 9, value: 30, level: 1 })
+    expect(g.cells.filter((c) => c.state === 'zero')).toHaveLength(W * H - 1)
   })
 })
 
@@ -126,8 +126,9 @@ describe('layout and URLs', () => {
     expect(counter.rect.x0).toBeGreaterThanOrEqual(G421_LAYOUT.counter.x1)
   })
 
-  it('opens Traffic by default and keeps old links working', () => {
-    expect(parseMapLayer(null)).toBe('traffic')
+  it('opens Time spent by default (8D) and keeps old links working', () => {
+    expect(parseMapLayer(null)).toBe('time')
+    expect(parseMapLayer('traffic')).toBe('traffic')
     expect(parseMapLayer('layout')).toBe('traffic')
     expect(parseMapLayer('heatmap')).toBe('time')
     expect(parseMapLayer('time')).toBe('time')

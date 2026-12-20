@@ -14,6 +14,7 @@ NEW_PATHS = {
     "/api/v1/runs/{run_id}/analytics/journeys",
     "/api/v1/runs/{run_id}/analytics/heatmap",
     "/api/v1/runs/{run_id}/media",
+    "/api/v1/runs/{run_id}/cleaning-workflow",
 }
 OLD_PATHS = {
     f"/api/v1/runs/{{run_id}}/analytics/{name}"
@@ -76,3 +77,16 @@ def test_cors_preflight_allows_post_from_the_frontend() -> None:
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cleaning_workflow_setting_is_read_only_and_off_by_default() -> None:
+    base = {"app_env": "test", "log_level": "WARNING", "enable_stage_5b2": True}
+    with TestClient(create_app(Settings(**base))) as client:  # type: ignore[arg-type]
+        default = client.get("/api/v1/runs/demo1/cleaning-workflow")
+    on = Settings(**base, enable_camera_verification=True, cleaning_verification_grace_ms=20_000)  # type: ignore[arg-type]
+    with TestClient(create_app(on)) as client:
+        enabled = client.get("/api/v1/runs/demo1/cleaning-workflow")
+
+    assert default.status_code == 200
+    assert default.json() == {"camera_verification_enabled": False, "verification_grace_ms": 30_000}
+    assert enabled.json() == {"camera_verification_enabled": True, "verification_grace_ms": 20_000}

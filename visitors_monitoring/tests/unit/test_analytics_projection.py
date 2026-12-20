@@ -70,6 +70,9 @@ def cleaning(kind: str, ts: int, table: str, incident: str, **extra: Any) -> Eve
     }
     if kind != "review_needed":
         data.setdefault("duration_ms", 0)
+    if kind == "cleaning_resolved":
+        # The producer's clearance rule; only this reason is a camera confirmation.
+        data.setdefault("reason", "sustained_clear_verified")
     return parse_event(data)
 
 
@@ -179,23 +182,32 @@ def test_sample_t04_incident_lifecycle(
 
 
 @requires_sample
-def test_sample_t04_durations_keep_producer_values_and_flag_the_mismatch(
+def test_sample_t04_durations_keep_producer_values_without_a_false_mismatch(
     sample: list[Event],
 ) -> None:
+    """Stage 8B: producer durations keep their own meaning and are never compared with
+    timestamp differences. cleaning_opened.duration_ms (60 s) is observed dirty time
+    counted from the guests' departure, which the producer backdates before its dirty
+    decision at 31 s; that was wrongly reported as a "mismatch" before."""
     resolved = incident(sample_at(sample, 120_000), "inc_T04_76000_d086020f")
 
+    assert resolved.status == "resolved"
+    assert resolved.camera_verified is True
     assert resolved.opened_at_ms == 76_000
     assert resolved.resolved_at_ms == 119_000
+    assert resolved.ended_at_ms == 119_000
     assert resolved.alert_to_resolution_ms == 43_000
     assert resolved.dirty_since_ms == 31_000
     assert resolved.dirty_to_open_ms == 45_000
     assert resolved.dirty_to_resolution_ms == 88_000
     assert resolved.producer_open_duration_ms == 60_000  # unchanged
     assert resolved.producer_resolution_duration_ms == 98_000  # unchanged
-    assert set(resolved.diagnostic_codes) == {
-        "producer_open_duration_mismatch",
-        "producer_resolution_duration_mismatch",
-    }
+    # The demo1 sample predates contract 1.1: no departure or clear-start instants.
+    assert resolved.departure_at_ms is None
+    assert resolved.producer_dirty_since_ms is None
+    assert resolved.camera_clear_since_ms is None
+    assert resolved.unobserved_ms == 0
+    assert resolved.diagnostic_codes == []
 
 
 def _dump(projection: Projection) -> Any:
@@ -532,28 +544,38 @@ def test_opening_creates_an_active_incident_immediately() -> None:
     assert (opened.status, opened.active, opened.elapsed_since_open_ms) == ("open", True, 0)
 
 
-def test_review_needed_moves_the_incident_into_review_until_resolved() -> None:
+def test_review_needed_ends_the_incident_with_a_visible_review() -> None:
+    """Stage 8B: reoccupation before clearing ends the incident (producer semantics).
+    It stays visible as a review record but no longer blocks the table, and a later
+    resolution cannot turn it into a cleaning."""
     events = [
         state(0, "T1", "occupied"),
         state(1_000, "T1", "dirty", "occupied"),
         cleaning("cleaning_opened", 5_000, "T1", "inc1"),
         state(8_000, "T1", "occupied", "dirty"),
-        cleaning("review_needed", 9_000, "T1", "inc1", reason="reoccupied"),
+        cleaning("review_needed", 9_000, "T1", "inc1", reason="reoccupied_before_clearing"),
     ]
     review = incident(run_at(events, 12_000), "inc1")
 
     assert review.status == "review"
-    assert review.active is True
+    assert review.active is False
+    assert review.camera_verified is False
     assert review.review_status == "requested"
     assert review.review_requested_at_ms == 9_000
-    assert review.elapsed_since_open_ms == 7_000
-    resolved = incident(
+    assert review.ended_at_ms == 9_000
+    assert review.elapsed_since_open_ms is None
+    late = incident(
         run_at([*events, cleaning("cleaning_resolved", 20_000, "T1", "inc1")], 21_000), "inc1"
     )
-    assert resolved.status == "resolved"
-    assert resolved.review_status == "requested"
+    assert late.status == "review"
+    assert late.resolved_at_ms is None
+    assert late.alert_to_resolution_ms is None
+    assert "event_after_review" in late.diagnostic_codes
     overview = run_at(events, 12_000)
     assert overview.attention[0].kind == "cleaning_review"
+    t1 = next(t for t in overview.tables if t.table_id == "T1")
+    assert t1.active_incident_id is None
+    assert t1.current_state.value == "occupied"
 
 
 def test_repeated_incident_events_do_not_duplicate_incidents() -> None:

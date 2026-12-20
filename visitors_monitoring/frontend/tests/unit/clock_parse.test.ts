@@ -71,7 +71,7 @@ describe('event validation', () => {
     expect(event).toMatchObject({ schema_version: '1.0', source: 'table_pipeline' })
     expect(() => parseTablePipelineJsonl(`${line}\n{"run_id":`, 'f.jsonl')).toThrow('f.jsonl:2')
     const preset = JSON.stringify({ ...JSON.parse(line), source: 'table_pipeline' })
-    expect(() => parseTablePipelineJsonl(preset, 'f.jsonl')).toThrow(/schema_version' or 'source/)
+    expect(() => parseTablePipelineJsonl(preset, 'f.jsonl')).toThrow(/must not carry 'schema_version', 'source' or 'producer_camera_id'/)
   })
 })
 

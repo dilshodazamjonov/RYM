@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils'
-import type { OperationalEvent } from '@/domain/events'
+import { isDismissal, type OperationalEvent } from '@/domain/events'
 import { clockLabel, reasonLabel, STATE_LABEL, tableName } from '@/domain/format'
 import { useSession } from '@/state/session'
 
@@ -13,9 +13,13 @@ function describe(e: OperationalEvent): { text: string; tone: 'check' | 'good' |
     case 'cleaning_opened':
       return { text: `${tableName(e.table_id)}: cleaning request opened`, tone: 'check' }
     case 'cleaning_resolved':
-      return { text: `${tableName(e.table_id)}: camera confirmed clear`, tone: 'good' }
+      return isDismissal(e)
+        ? { text: `${tableName(e.table_id)}: monitoring disabled, request closed without cleaning`, tone: 'unknown' }
+        : { text: `${tableName(e.table_id)}: camera confirmed clear`, tone: 'good' }
+    case 'cleaning_dismissed':
+      return { text: `${tableName(e.table_id)}: monitoring disabled, request closed without cleaning`, tone: 'unknown' }
     case 'review_needed':
-      return { text: `${tableName(e.table_id)}: review needed`, tone: 'unknown' }
+      return { text: `${tableName(e.table_id)}: guests sat before clearing, needs review`, tone: 'unknown' }
     case 'potential_location_issue':
       return { text: `${tableName(e.table_id)}: location review suggested`, tone: 'unknown' }
     case 'entered':

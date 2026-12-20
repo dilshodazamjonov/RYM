@@ -172,10 +172,8 @@ def run_video_pipeline(
             if not ok:
                 break
 
-            pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
-            cur_ts_ms = int(round(pos_ms)) if pos_ms and pos_ms > 0 else int(
-                round((frame_idx / native_fps) * 1000.0)
-            )
+            # Contract 1.1 timeline: ts_ms = round(frame_index * 1000 / fps).
+            cur_ts_ms = int(round(frame_idx * 1000.0 / native_fps))
             if max_seconds is not None and cur_ts_ms > int(max_seconds * 1000):
                 break
 

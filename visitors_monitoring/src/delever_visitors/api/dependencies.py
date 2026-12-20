@@ -75,8 +75,11 @@ def get_analytics_service(session: SessionDep) -> AnalyticsService:
 
 
 def get_replay_service(session: SessionDep, request: Request) -> ReplayService:
+    settings = get_settings(request)
     return ReplayService(
-        session, verification_grace_ms=get_settings(request).cleaning_verification_grace_ms
+        session,
+        verification_grace_ms=settings.cleaning_verification_grace_ms,
+        camera_verification=settings.enable_camera_verification,
     )
 
 

@@ -1,28 +1,33 @@
 /**
- * Heat colour scales and the smoothed display field (Stage 7).
+ * Heat colour scale and the Time spent cell grid (Stage 8D).
  *
- * Colour: one cold-to-hot ramp whose lightness falls monotonically (pale cool → yellow →
- * orange → red → deep red), so "more" always reads darker, also in greyscale and for
- * colour-blind readers. It is not a rainbow: there is no hue that reads as a category.
+ * Colour: one ramp whose lightness falls monotonically, white → pale yellow → amber → orange →
+ * red → deep red, so "more" always reads darker, also in greyscale. It is not a rainbow: no hue
+ * reads as a category. The legend is drawn from the same stops, so it matches the cells exactly.
  *
- * Field: the API's person-seconds grid is drawn smoothly for reading only. Cells hidden by
- * the counter mask are zeroed BEFORE smoothing (so no staff-side time bleeds onto the
- * customer side), then the grid is bilinearly upsampled and lightly blurred. Totals,
- * cells and every figure come from the API grid, never from the display field.
+ * Time spent: every API cell is drawn as its own sharp rectangle, on the API's own grid
+ * (normally 32 × 18). No smoothing, blur, interpolation or cut-off: a cell with any time is
+ * coloured, a cell with none is white. A cell the API did not provide (or an invalid value) is
+ * "missing", which is drawn differently from zero. Totals come from the API cells.
  */
 
 export type Rgb = readonly [number, number, number]
 
 /** Ramp stops (t, colour); lightness decreases from the first stop to the last. */
 export const HEAT_RAMP: readonly (readonly [number, Rgb])[] = [
-  [0.0, [237, 245, 251]],
-  [0.15, [214, 236, 236]],
-  [0.35, [250, 228, 150]],
-  [0.55, [246, 170, 92]],
-  [0.72, [229, 98, 58]],
-  [0.87, [184, 36, 48]],
-  [1.0, [110, 14, 40]],
+  [0.0, [255, 255, 255]], // white: no time
+  [0.08, [255, 244, 184]], // pale yellow: the least time measured
+  [0.3, [254, 200, 84]], // amber
+  [0.52, [246, 134, 46]], // orange
+  [0.74, [214, 48, 39]], // red
+  [1.0, [122, 4, 26]], // deep red: the most time
 ]
+
+/** Where the smallest positive value sits on the ramp (pale yellow, never white). */
+export const POSITIVE_FLOOR = HEAT_RAMP[1]![0]
+
+/** Power applied to a cell's share of the busiest cell: spreads long-tailed dwell (as in 6D). */
+export const HEAT_GAMMA = 0.6
 
 export function heatRgb(t: number): Rgb {
   const x = Math.min(1, Math.max(0, t))
@@ -42,7 +47,7 @@ export const heatCss = (t: number, alpha = 1): string => {
   return alpha >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`
 }
 
-/** CSS gradient of the ramp for legends. */
+/** CSS gradient of the ramp for legends (the same stops the cells use). */
 export function heatGradientCss(): string {
   return `linear-gradient(90deg, ${HEAT_RAMP.map(([t, c]) => `rgb(${c.join(',')}) ${Math.round(t * 100)}%`).join(', ')})`
 }
@@ -50,7 +55,16 @@ export function heatGradientCss(): string {
 /** Share of the busiest value on a gentle power curve (long-tailed dwell stays readable). */
 export function heatLevel(v: number, max: number): number {
   if (v <= 0 || max <= 0) return 0
-  return Math.pow(Math.min(1, v / max), 0.6)
+  return Math.pow(Math.min(1, v / max), HEAT_GAMMA)
+}
+
+/**
+ * Position of a cell value on the ramp: 0 (white) for zero, otherwise from POSITIVE_FLOOR (pale
+ * yellow) for the smallest time up to 1 (deep red) for the busiest drawn cell. Monotonic.
+ */
+export function cellLevel(v: number, max: number): number {
+  if (!(v > 0) || !(max > 0)) return 0
+  return POSITIVE_FLOOR + (1 - POSITIVE_FLOOR) * heatLevel(v, max)
 }
 
 /** Opacity of a cell with time (>= 0.04), as in 6D; kept for callers of the cell view. */
@@ -59,94 +73,66 @@ export function heatOpacity(v: number, max: number): number {
   return Math.round(Math.max(0.04, 0.88 * heatLevel(v, max)) * 1000) / 1000
 }
 
-export interface Field {
+export type CellState = 'heat' | 'zero' | 'missing' | 'hidden'
+
+export interface GridCell {
+  col: number
+  row: number
+  /** Person-seconds from the API; null when the API did not provide a valid value. */
+  value: number | null
+  state: CellState
+  /** Ramp position (0 for zero, missing and hidden cells). */
+  level: number
+}
+
+export interface TimeGrid {
   width: number
   height: number
-  values: Float32Array
+  cells: GridCell[]
+  /** Busiest drawn cell (the deep-red end of the scale). */
   max: number
+  /** Sum of every valid API cell, drawn or hidden. Equals the API total. */
+  total: number
+  /** Sum of the drawn cells (total minus what the drawing mask hides). */
+  drawnTotal: number
+  hiddenTotal: number
+  counts: Record<CellState, number>
 }
+
+const round1 = (v: number) => Math.round(v * 10) / 10
 
 /**
- * Smooth display field: bilinear upsampling of the cell centres by `scale`, then a separable
- * Gaussian blur (sigma in output pixels). `hidden(col,row)` cells are zeroed first.
+ * The Time spent grid exactly as the API returned it, `grid.width` × `grid.height` cells.
+ * `hidden(col,row)` marks cells covered by the drawing mask (the staff side of the counter):
+ * they are not drawn but still count in `total`. Nothing is moved, spread or invented.
  */
-export function smoothField(
-  cells: readonly (readonly number[])[],
-  scale: number,
-  sigma: number,
+export function timeGrid(
+  heat: { grid: { width: number; height: number }; cells: readonly (readonly number[])[] },
   hidden?: (col: number, row: number) => boolean,
-): Field {
-  const gh = cells.length
-  const gw = cells[0]?.length ?? 0
-  const width = gw * scale
-  const height = gh * scale
-  const src = (c: number, r: number) => {
-    const cc = Math.min(gw - 1, Math.max(0, c))
-    const rr = Math.min(gh - 1, Math.max(0, r))
-    return hidden?.(cc, rr) ? 0 : (cells[rr]![cc] ?? 0)
-  }
-  const up = new Float32Array(width * height)
-  for (let y = 0; y < height; y += 1) {
-    const gy = (y + 0.5) / scale - 0.5
-    const r0 = Math.floor(gy)
-    const fy = gy - r0
-    for (let x = 0; x < width; x += 1) {
-      const gx = (x + 0.5) / scale - 0.5
-      const c0 = Math.floor(gx)
-      const fx = gx - c0
-      const top = src(c0, r0) * (1 - fx) + src(c0 + 1, r0) * fx
-      const bottom = src(c0, r0 + 1) * (1 - fx) + src(c0 + 1, r0 + 1) * fx
-      up[y * width + x] = top * (1 - fy) + bottom * fy
-    }
-  }
-  const values = sigma > 0 ? blur(up, width, height, sigma) : up
+): TimeGrid {
+  const { width, height } = heat.grid
+  const cells: GridCell[] = []
   let max = 0
-  for (const v of values) if (v > max) max = v
-  return { width, height, values, max }
-}
-
-function blur(input: Float32Array, w: number, h: number, sigma: number): Float32Array {
-  const radius = Math.ceil(sigma * 2.5)
-  const kernel: number[] = []
-  let sum = 0
-  for (let i = -radius; i <= radius; i += 1) {
-    const k = Math.exp(-(i * i) / (2 * sigma * sigma))
-    kernel.push(k)
-    sum += k
-  }
-  const norm = kernel.map((k) => k / sum)
-  const tmp = new Float32Array(w * h)
-  const out = new Float32Array(w * h)
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      let acc = 0
-      for (let i = -radius; i <= radius; i += 1) acc += input[y * w + Math.min(w - 1, Math.max(0, x + i))]! * norm[i + radius]!
-      tmp[y * w + x] = acc
+  let total = 0
+  let hiddenTotal = 0
+  for (let row = 0; row < height; row += 1) {
+    for (let col = 0; col < width; col += 1) {
+      const raw = heat.cells[row]?.[col]
+      const value = typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null
+      let state: CellState
+      if (value === null) state = 'missing'
+      else if (hidden?.(col, row)) state = 'hidden'
+      else state = value > 0 ? 'heat' : 'zero'
+      if (value !== null) total += value
+      if (state === 'hidden') hiddenTotal += value!
+      if (state === 'heat' && value! > max) max = value!
+      cells.push({ col, row, value, state, level: 0 })
     }
   }
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      let acc = 0
-      for (let i = -radius; i <= radius; i += 1) acc += tmp[Math.min(h - 1, Math.max(0, y + i)) * w + x]! * norm[i + radius]!
-      out[y * w + x] = acc
-    }
+  const counts: Record<CellState, number> = { heat: 0, zero: 0, missing: 0, hidden: 0 }
+  for (const c of cells) {
+    counts[c.state] += 1
+    if (c.state === 'heat') c.level = cellLevel(c.value!, max)
   }
-  return out
-}
-
-/** RGBA pixels of a field: transparent below 2 % of the peak, then the ramp with rising opacity. */
-export function fieldPixels(field: Field): Uint8ClampedArray<ArrayBuffer> {
-  const px = new Uint8ClampedArray(new ArrayBuffer(field.width * field.height * 4))
-  if (field.max <= 0) return px
-  for (let i = 0; i < field.values.length; i += 1) {
-    const share = field.values[i]! / field.max
-    if (share < 0.02) continue
-    const t = Math.pow(share, 0.6)
-    const [r, g, b] = heatRgb(0.12 + 0.88 * t)
-    px[i * 4] = r
-    px[i * 4 + 1] = g
-    px[i * 4 + 2] = b
-    px[i * 4 + 3] = Math.round(255 * Math.min(0.9, 0.25 + 0.7 * t))
-  }
-  return px
+  return { width, height, cells, max, total: round1(total), drawnTotal: round1(total - hiddenTotal), hiddenTotal: round1(hiddenTotal), counts }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { CafeMap, type Focus, type MapLayer } from '@/components/app/CafeMap'
+import { DEFAULT_MAP_LAYER, useMapLayer } from '@/components/app/mapLayer'
 import { AttachFootageDialog, FootageStage, type Footage } from '@/components/app/FootageStage'
 import { ActivityList, VisitorCards } from '@/components/app/VisitorActivity'
 import { cameraAt } from '@/data/api/analytics'
@@ -28,7 +29,8 @@ export function DoorReplay() {
   const camera = avail.offered.find((m) => m.primary) ?? null
   const [attached, setAttached] = useState<{ key: string; footage: Footage } | null>(null)
   const footage = attached?.key === runKey ? attached.footage : null
-  const [layer, setLayer] = useState<MapLayer>('traffic')
+  // Same URL-backed view as the Manager map: Time spent unless the link names another view.
+  const [layer, setLayer] = useMapLayer()
   const [focus, setFocus] = useState<Focus>(null)
   const [wanted, setWanted] = useState<string | null>(() => takeFootageRequest())
   useEffect(() => onFootageRequest(() => setWanted(takeFootageRequest())), [])
@@ -107,7 +109,8 @@ export function DoorReplay() {
               target={target}
               onDetach={() => {
                 setAttached(null)
-                setLayer('traffic')
+                // Closing the footage returns to the map; a chosen map view (e.g. Visits by area) is kept.
+                if (layer === 'camera') setLayer(DEFAULT_MAP_LAYER)
               }}
             />
           </div>

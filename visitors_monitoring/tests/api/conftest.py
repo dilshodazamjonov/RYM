@@ -135,6 +135,7 @@ EVENTS: list[dict[str, Any]] = [
         "table_id": "T04",
         "incident_id": "inc_T04_76000_eeeeeeee",
         "duration_ms": 98_000,
+        "reason": "sustained_clear_verified",
         "type": "cleaning_resolved",
     },
     {

@@ -7,7 +7,7 @@ twice. Endpoints pick the sections they return.
 
 import statistics
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 from delever_visitors.domain.analytics.inventory import CameraInventory
@@ -26,6 +26,7 @@ from delever_visitors.domain.analytics.models import (
     InventoryStatus,
     LocationIssue,
     RunOverview,
+    SeatZoneView,
     TableCounts,
     TableRef,
     TablesAnalytics,
@@ -108,6 +109,10 @@ class Projection:
     attention: list[AttentionItem]
     diagnostics: list[Diagnostic]
     event_count: int
+    # (camera_id, table_id) -> (start_ms, state) of each state segment up to as_of (8B.1).
+    table_histories: dict[tuple[str, str], tuple[tuple[int, TableState], ...]] = field(
+        default_factory=dict
+    )
 
 
 # --- Helpers ----------------------------------------------------------------------------
@@ -166,6 +171,7 @@ def _table_times(track: TableTrack, as_of_ms: int) -> _TableTimes:
             segment.state is TableState.DIRTY
             and segment.start_observed
             and following is TableState.CLEAR
+            and not segments[index + 1].is_dismissal
         ):
             dirty_to_clear.append(length)
 
@@ -223,6 +229,27 @@ def _table_snapshot(
         confidence=track.confidence,
         available=state is TableState.CLEAR and not active and not track.excluded,
         requires_attention=not track.excluded and (state is TableState.DIRTY or bool(active)),
+        dirty_monitoring=(
+            "disabled_in_config"
+            if not track.monitor_dirty
+            else "disabled"
+            if track.dirty_monitoring_disabled_at_ms is not None
+            else "enabled"
+        ),
+        dirty_monitoring_disabled_at_ms=track.dirty_monitoring_disabled_at_ms,
+        table_outline=(
+            [(x, y) for x, y in entry.table_outline]
+            if (entry := track.inventory_entry) is not None and entry.table_outline is not None
+            else None
+        ),
+        seat_zones=(
+            [
+                SeatZoneView(seat_id=zone.seat_id, polygon=[(x, y) for x, y in zone.polygon])
+                for zone in entry.seat_zones
+            ]
+            if (entry := track.inventory_entry) is not None and entry.seat_zones is not None
+            else None
+        ),
         active_incident_id=latest_active.incident_id if latest_active else None,
         utilization=times.utilization,
         location_issue=(
@@ -280,7 +307,14 @@ def _inventory_status(
 def _incident(
     run_id: str, incident: IncidentTrack, replay: Replay, as_of_ms: int
 ) -> tuple[CleaningIncident, list[Diagnostic]]:
-    opened, review, resolved = incident.opened, incident.review, incident.resolved
+    opened, review, resolved, dismissed, unconfirmed = (
+        incident.opened,
+        incident.review,
+        incident.resolved,
+        incident.dismissed,
+        incident.unconfirmed,
+    )
+    ending = incident.ending
     codes = list(incident.codes)
     diagnostics: list[Diagnostic] = []
 
@@ -299,18 +333,23 @@ def _incident(
 
     opened_at = opened.ts_ms if opened else None
     resolved_at = resolved.ts_ms if resolved else None
+    ended_at = ending.ts_ms if ending else None
     active = incident.active
 
-    dirty_since: int | None = None
-    dirty_observed: bool | None = None
-    if opened_at is not None:
-        track = replay.tables.get((incident.camera_id, incident.table_id))
-        segment = track.segment_at(opened_at) if track else None
-        if segment is not None and segment.state is TableState.DIRTY:
-            dirty_since, dirty_observed = segment.start_ms, segment.start_observed
+    track = replay.tables.get((incident.camera_id, incident.table_id))
+    episode = track.dirty_episode(opened_at) if track and opened_at is not None else None
+    dirty_since = episode.classified_at_ms if episode else None
+    dirty_observed = episode.classified_observed if episode else None
+    departure = episode.departure_ms if episode else None
+    arrival = episode.arrival_ms if episode else None
+    clear_since = resolved.clear_since_ms if resolved else None
 
     if opened is None:
-        present = [event.event_id for event in (review, resolved) if event is not None]
+        present = [
+            event.event_id
+            for event in (review, resolved, dismissed, unconfirmed)
+            if event is not None
+        ]
         diagnose(
             "missing_opening_event",
             "no cleaning_opened is stored at or before as_of_ms for this incident",
@@ -323,32 +362,46 @@ def _incident(
     dirty_to_resolution = (
         resolved_at - dirty_since if resolved_at is not None and dirty_since is not None else None
     )
-    if (
-        opened is not None
-        and dirty_to_open is not None
-        and dirty_observed
-        and opened.duration_ms != dirty_to_open
-    ):
-        diagnose(
-            "producer_open_duration_mismatch",
-            f"cleaning_opened duration_ms={opened.duration_ms} differs from "
-            f"opened_at_ms - dirty_since_ms = {dirty_to_open} "
-            f"(difference {opened.duration_ms - dirty_to_open} ms); both are reported, "
-            "the producer value is unchanged",
-            [opened.event_id],
-        )
+    window_start = dirty_since if dirty_since is not None else opened_at
+    window_end = ended_at if ended_at is not None else as_of_ms
+    unobserved = (
+        track.unknown_ms_between(window_start, window_end)
+        if track is not None and window_start is not None
+        else None
+    )
+
+    # Producer-reported values (contract 1.1) are checked for internal consistency only;
+    # they measure different things from the timestamp differences above (see
+    # docs/table_contract.md) and are never compared with them.
+    producer_since = next(
+        (
+            e.dirty_since_ms
+            for e in (opened, ending)
+            if e is not None and e.dirty_since_ms is not None
+        ),
+        None,
+    )
+    if opened is not None and opened.dirty_since_ms is not None:
+        wall = opened.ts_ms - opened.dirty_since_ms
+        if opened.duration_ms > wall:
+            diagnose(
+                "producer_open_duration_inconsistent",
+                f"cleaning_opened duration_ms={opened.duration_ms} (observed dirty time) "
+                f"exceeds ts_ms - dirty_since_ms = {wall}; the producer value is unchanged",
+                [opened.event_id],
+            )
     if (
         resolved is not None
-        and dirty_to_resolution is not None
-        and dirty_observed
-        and resolved.duration_ms != dirty_to_resolution
+        and resolved.clear_since_ms is not None
+        and resolved.dirty_since_ms is not None
+        and resolved.duration_ms != resolved.clear_since_ms - resolved.dirty_since_ms
     ):
         diagnose(
-            "producer_resolution_duration_mismatch",
+            "producer_resolution_duration_inconsistent",
             f"cleaning_resolved duration_ms={resolved.duration_ms} differs from "
-            f"resolved_at_ms - dirty_since_ms = {dirty_to_resolution} "
-            f"(difference {resolved.duration_ms - dirty_to_resolution} ms); both are "
-            "reported, the producer value is unchanged",
+            f"clear_since_ms - dirty_since_ms = "
+            f"{resolved.clear_since_ms - resolved.dirty_since_ms}; the producer value is "
+            "unchanged",
             [resolved.event_id],
         )
 
@@ -359,18 +412,40 @@ def _incident(
         table_id=incident.table_id,
         status=incident.status,
         active=active,
+        camera_verified=resolved is not None,
         review_status="requested" if review is not None else "not_requested",
         opened_at_ms=opened_at,
         opening_event_id=opened.event_id if opened else None,
         review_requested_at_ms=review.ts_ms if review else None,
         resolved_at_ms=resolved_at,
         resolution_event_id=resolved.event_id if resolved else None,
+        dismissed_at_ms=dismissed.ts_ms if dismissed else None,
+        dismissal_event_id=dismissed.event_id if dismissed else None,
+        dismissal_reason=dismissed.reason if dismissed else None,
+        ended_at_ms=ended_at,
         elapsed_since_open_ms=as_of_ms - opened_at if active and opened_at is not None else None,
         alert_to_resolution_ms=(
             resolved_at - opened_at if resolved_at is not None and opened_at is not None else None
         ),
+        departure_at_ms=departure,
+        arrival_at_ms=arrival,
+        occupancy_duration_ms=(
+            departure - arrival if departure is not None and arrival is not None else None
+        ),
+        dirty_duration_ms=(
+            clear_since - departure if clear_since is not None and departure is not None else None
+        ),
+        turnaround_ms=(
+            resolved_at - departure if resolved_at is not None and departure is not None else None
+        ),
         dirty_since_ms=dirty_since,
         dirty_start_observed=dirty_observed,
+        departure_to_dirty_ms=(
+            dirty_since - departure if dirty_since is not None and departure is not None else None
+        ),
+        producer_dirty_since_ms=producer_since,
+        camera_clear_since_ms=resolved.clear_since_ms if resolved else None,
+        unobserved_ms=unobserved,
         time_since_dirty_ms=as_of_ms - dirty_since if active and dirty_since is not None else None,
         dirty_to_open_ms=dirty_to_open,
         dirty_to_resolution_ms=dirty_to_resolution,
@@ -380,7 +455,9 @@ def _incident(
         confidence=opened.confidence if opened else None,
         reason=opened.reason if opened else None,
         review_reason=review.reason if review else None,
-        resolution_reason=resolved.reason if resolved else None,
+        resolution_reason=(
+            resolved.reason if resolved else unconfirmed.reason if unconfirmed else None
+        ),
         snapshot_path=opened.snapshot_path if opened else None,
         resolution_snapshot_path=resolved.snapshot_path if resolved else None,
         diagnostic_codes=sorted(set(codes)),
@@ -391,7 +468,11 @@ def _incident(
 def _incident_sort_key(incident: CleaningIncident) -> tuple[int, str, str]:
     first = incident.opened_at_ms
     if first is None:
-        candidates = [incident.review_requested_at_ms, incident.resolved_at_ms]
+        candidates = [
+            incident.review_requested_at_ms,
+            incident.resolved_at_ms,
+            incident.dismissed_at_ms,
+        ]
         first = min(value for value in candidates if value is not None)
     return (first, incident.camera_id, incident.incident_id)
 
@@ -429,6 +510,8 @@ def _performance(
         open_incidents=sum(incident.status == "open" for incident in incidents),
         review_incidents=sum(incident.status == "review" for incident in incidents),
         resolved_incidents=sum(incident.status == "resolved" for incident in incidents),
+        dismissed_incidents=sum(incident.status == "dismissed" for incident in incidents),
+        unconfirmed_incidents=sum(incident.status == "unconfirmed" for incident in incidents),
         incidents_missing_opening=sum(incident.opened_at_ms is None for incident in incidents),
         alert_to_resolution=duration_stats(completed),
         oldest_active_incident=oldest_ref,
@@ -487,9 +570,18 @@ def _attention(
 ) -> list[AttentionItem]:
     items: list[AttentionItem] = []
     for incident in incidents:
-        if incident.status == "review":
-            since = incident.review_requested_at_ms
+        if incident.status in ("review", "unconfirmed"):
+            since = (
+                incident.review_requested_at_ms
+                if incident.status == "review"
+                else incident.ended_at_ms
+            )
             elapsed = as_of_ms - since if since is not None else None
+            what = (
+                "guests sat down before clearing"
+                if incident.status == "review"
+                else "closed without a confirmed clear surface"
+            )
             items.append(
                 AttentionItem(
                     kind="cleaning_review",
@@ -498,8 +590,8 @@ def _attention(
                     incident_id=incident.incident_id,
                     since_ms=since,
                     elapsed_ms=elapsed,
-                    message=f"Table {incident.table_id}: cleaning incident needs review"
-                    + (f" (requested {_seconds(elapsed)} ago)" if elapsed is not None else ""),
+                    message=f"Table {incident.table_id}: cleaning incident needs review ({what})"
+                    + (f", {_seconds(elapsed)} ago" if elapsed is not None else ""),
                 )
             )
         elif incident.status == "open":
@@ -638,6 +730,10 @@ def project(
         attention=_attention(tables, incidents, as_of),
         diagnostics=diagnostics,
         event_count=replay.event_count,
+        table_histories={
+            key: tuple((seg.start_ms, seg.state) for seg in track.segments)
+            for key, track in replay.tables.items()
+        },
     )
 
 

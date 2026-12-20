@@ -19,6 +19,7 @@ Workflow:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass
@@ -37,7 +38,7 @@ from delever_vision.analytics import (
 )
 from delever_vision.config import CameraConfig, TableConfig
 from delever_vision.detector import BaseTableDetector
-from delever_vision.events import TableEvent, TableState, read_events_jsonl
+from delever_vision.events import CONTRACT_VERSION, TableEvent, TableState, read_events_jsonl
 from delever_vision.geometry import crop_tabletop
 from delever_vision.pipeline import PipelineStats, _annotate_frame
 from delever_vision.state_machine import TableStateMachine
@@ -53,7 +54,13 @@ LiveAction = Literal[
     "visibility_lost",
     "visibility_restored",
     "initial_state",
+    "monitoring_disabled",
 ]
+
+# Reasons of the table_state transitions that accompany an incident outcome. Their
+# notification is already given by the outcome event of the same tick, so they never
+# produce a second "cleaned" (or a "cleaned" for a dismissal).
+_OUTCOME_STATE_REASONS = frozenset({"table_cleared", "dirty_monitoring_disabled"})
 
 
 @dataclass(frozen=True)
@@ -79,6 +86,76 @@ class LiveNotification:
         return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
 
+def frame_index_ts_ms(frame_index: int, fps: float) -> int:
+    """Run-timeline milliseconds of a decoded frame (contract 1.1 `frame_index`)."""
+    return int(round(frame_index * 1000.0 / fps))
+
+
+def file_sha256(path: str | Path, chunk: int = 1 << 20) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        while block := handle.read(chunk):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def build_run_manifest(
+    *,
+    run_id: str,
+    camera_config: CameraConfig,
+    video_path: str | Path,
+    frames_decoded: int | None,
+    fps: float,
+    width: int | None,
+    height: int | None,
+    detector_name: str,
+    config_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run manifest (contract 1.1): which recording the events describe and how ts_ms was
+    computed, so the consumer can refuse events of another recording."""
+    video = Path(video_path)
+    manifest: dict[str, Any] = {
+        "manifest_version": CONTRACT_VERSION,
+        "run_id": run_id,
+        "camera_id": camera_config.camera_id,
+        "clip_id": camera_config.clip_id,
+        "recording": {
+            "media_id": video.name,
+            "sha256": file_sha256(video),
+            # Null when processing stopped early (--max-seconds): only a full decode
+            # establishes the recording's frame count and duration.
+            "frame_count": frames_decoded,
+            "fps": fps,
+            "width": width,
+            "height": height,
+            "duration_ms": (
+                None
+                if frames_decoded is None
+                else frame_index_ts_ms(max(0, frames_decoded - 1), fps)
+            ),
+        },
+        "timeline": {
+            "ts_convention": "frame_index",
+            "offset_ms": 0,
+            "sample_fps": camera_config.sample_fps,
+        },
+        "producer": {
+            "package": "delever-vision",
+            "contract_version": CONTRACT_VERSION,
+            "detector": detector_name,
+        },
+        "dirty_monitoring": {
+            "enabled": camera_config.thresholds.enable_dirty_detection,
+            "disabled_tables": sorted(
+                t.table_id for t in camera_config.tables if not t.monitor_dirty
+            ),
+        },
+    }
+    if config_path is not None:
+        manifest["config"] = {"file": Path(config_path).name, "sha256": file_sha256(config_path)}
+    return manifest
+
+
 def event_to_live_notification(
     event: TableEvent,
     table: TableConfig,
@@ -100,6 +177,12 @@ def event_to_live_notification(
     elif event.type == "review_needed":
         action = "review_needed"
         msg = f"Review needed: guests seated at uncleared Table {tid} ({table.zone})."
+    elif event.type == "cleaning_dismissed":
+        action = "monitoring_disabled"
+        msg = (
+            f"Dirty monitoring switched off for Table {tid} ({table.zone}); its cleaning "
+            "alert was closed without a cleaning."
+        )
     else:
         # table_state transition
         st = event.state or current_state
@@ -119,6 +202,9 @@ def event_to_live_notification(
         elif st == TableState.DIRTY:
             action = "emptied_dirty"
             msg = f"Table {tid} ({table.zone}) has been emptied (items left behind)."
+        elif st == TableState.CLEAR and prev == TableState.DIRTY and event.reason == "dirty_monitoring_disabled":
+            action = "monitoring_disabled"
+            msg = f"Dirty monitoring switched off for Table {tid} ({table.zone})."
         elif st == TableState.CLEAR and prev == TableState.DIRTY:
             action = "cleaned"
             msg = f"Table {tid} ({table.zone}) is now clean and available."
@@ -229,6 +315,8 @@ def run_live_table_process(
     max_seconds: float | None = None,
     on_event: Callable[[TableEvent], None] | None = None,
     on_notification: Callable[[LiveNotification], None] | None = None,
+    output_manifest_path: str | Path | None = None,
+    config_path: str | Path | None = None,
 ) -> LiveProcessResult:
     """Stream video -> live occupied/emptied/needs-cleaning outputs -> offline shift analytics."""
     cap = cv2.VideoCapture(str(video_path))
@@ -280,10 +368,12 @@ def run_live_table_process(
     all_events: list[TableEvent] = []
     all_notifications: list[LiveNotification] = []
     seen_event_ids: set[str] = set()
+    announced: set[tuple[str, str | None, str]] = set()
     infer_times_ms: list[float] = []
     frames_processed = 0
     last_ts_ms = 0
     frame_idx = 0
+    stopped_early = False
     first_frame_bg = None
 
     wall_start = time.perf_counter()
@@ -298,13 +388,11 @@ def run_live_table_process(
             if first_frame_bg is None:
                 first_frame_bg = frame.copy()
 
-            pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
-            cur_ts_ms = (
-                int(round(pos_ms))
-                if pos_ms and pos_ms > 0
-                else int(round((frame_idx / native_fps) * 1000.0))
-            )
+            # Contract 1.1: ts_ms = round(frame_index * 1000 / fps), frame 0 at 0 ms. OpenCV's
+            # CAP_PROP_POS_MSEC after read() is two frames ahead on the MEVA AVIs (+66.7 ms).
+            cur_ts_ms = frame_index_ts_ms(frame_idx, native_fps)
             if max_seconds is not None and cur_ts_ms > int(max_seconds * 1000):
+                stopped_early = True
                 break
 
             if frame_idx % step_frames == 0:
@@ -326,6 +414,9 @@ def run_live_table_process(
                 tick_changed = False
                 for table_id, sm in machines.items():
                     new_events = sm.update(observations[table_id])
+                    outcome_in_tick = any(
+                        e.type in {"cleaning_resolved", "cleaning_dismissed"} for e in new_events
+                    )
                     for ev in new_events:
                         if ev.event_id in seen_event_ids:
                             continue
@@ -336,6 +427,7 @@ def run_live_table_process(
                             "cleaning_opened",
                             "cleaning_resolved",
                             "review_needed",
+                            "cleaning_dismissed",
                         }:
                             crop = crop_tabletop(frame, table_lookup[table_id].table_outline)
                             if crop.size > 0:
@@ -350,6 +442,19 @@ def run_live_table_process(
                         all_events.append(ev)
 
                         notif = event_to_live_notification(ev, table_lookup[table_id], sm.state)
+                        # One notification per outcome: the state change that accompanies a
+                        # resolution or dismissal in the same tick is not announced again,
+                        # and no (incident, action) pair is ever announced twice.
+                        if (
+                            ev.type == "table_state"
+                            and outcome_in_tick
+                            and ev.reason in _OUTCOME_STATE_REASONS
+                        ):
+                            continue
+                        notif_key = (table_id, ev.incident_id, notif.action)
+                        if ev.incident_id is not None and notif_key in announced:
+                            continue
+                        announced.add(notif_key)
                         all_notifications.append(notif)
                         if notif_fh is not None:
                             notif_fh.write(notif.to_compact_json() + "\n")
@@ -403,6 +508,25 @@ def run_live_table_process(
             machines=machines,
             recent_notifications=all_notifications,
         )
+
+    if output_manifest_path is not None:
+        frame_h, frame_w = (
+            first_frame_bg.shape[:2] if first_frame_bg is not None else (None, None)
+        )
+        manifest = build_run_manifest(
+            run_id=run_id,
+            camera_config=camera_config,
+            video_path=video_path,
+            frames_decoded=None if stopped_early else frame_idx,
+            fps=native_fps,
+            width=frame_w,
+            height=frame_h,
+            detector_name=detector.name,
+            config_path=config_path,
+        )
+        manifest_p = Path(output_manifest_path)
+        manifest_p.parent.mkdir(parents=True, exist_ok=True)
+        manifest_p.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     wall_time = max(1e-6, time.perf_counter() - wall_start)
     stats = PipelineStats(

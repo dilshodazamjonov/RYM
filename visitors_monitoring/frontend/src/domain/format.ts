@@ -55,7 +55,12 @@ export function reasonLabel(reason: string | null | undefined): string | null {
     dirty_threshold_exceeded: 'Uncleared past the alert threshold',
     sustained_clear_verified: 'Clear surface confirmed',
     table_cleared: 'Table cleared',
-    reoccupied_before_clear: 'Guests sat down before clearing',
+    reoccupied_before_clearing: 'Guests sat down before clearing',
+    dirty_monitoring_disabled: 'Dirty monitoring switched off',
+    dirty_disabled_by_system: 'Dirty monitoring switched off (pre-1.1 producer)',
+    items_detected: 'Items left on an empty table',
+    occlusion: 'View blocked',
+    low_confidence: 'Low confidence',
   }
   return known[reason] ?? reason.replace(/_/g, ' ')
 }

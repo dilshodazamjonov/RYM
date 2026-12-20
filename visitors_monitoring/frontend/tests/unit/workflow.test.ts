@@ -12,6 +12,9 @@ import { activeQueue, project, verificationAt, type StaffAction } from '@/domain
 import { buildTimeline } from '@/domain/timeline'
 import { stats, workflowFromProjection } from '@/domain/workflow'
 
+/** Stage 8B.1: these are the camera-verification rules (MVP default tested in stage8b1.test.ts). */
+const CV = { cameraVerification: true }
+
 const contract = loadContractRun()
 const INC = contract.timeline.events.find((e) => e.type === 'cleaning_opened')!
 const KEY = `${contract.runId}\u0000${contract.cameraId}\u0000inc_T04_76000_d086020f`
@@ -21,7 +24,7 @@ function act(kind: StaffAction['kind'], atMs: number, seq: number, extra: Partia
 }
 
 const claimAndComplete = [act('acknowledge', 80_000, 1), act('staff_completed', 85_000, 2, { graceMs: 30_000 })]
-const t04 = (atMs: number, actions: StaffAction[] = claimAndComplete) => project(contract.timeline, atMs, actions).incidents[0]!
+const t04 = (atMs: number, actions: StaffAction[] = claimAndComplete) => project(contract.timeline, atMs, actions, [], CV).incidents[0]!
 
 describe('Mark as cleaned on the contract sample', () => {
   it('keys the incident the way the projection does', () => {
@@ -32,14 +35,14 @@ describe('Mark as cleaned on the contract sample', () => {
   it('closes the assignment at once and waits for the camera', () => {
     expect(t04(84_999).status).toBe('acknowledged')
     const done = t04(85_000)
-    expect(done.status).toBe('completed')
+    expect(done.status).toBe('awaiting_verification')
     expect(done.completedBy).toBe('staff-A')
     expect(done.verification).toBe('pending')
     expect(done.verificationDueAtMs).toBe(115_000)
   })
 
   it('raises a review when the camera still reports dirty after the grace period', () => {
-    expect(t04(114_999).status).toBe('completed')
+    expect(t04(114_999).status).toBe('awaiting_verification')
     const review = t04(115_000)
     expect(review.status).toBe('verify_review')
     expect(review.history.map((h) => h.kind)).toContain('verification_review')
@@ -68,7 +71,7 @@ describe('Mark as cleaned on the contract sample', () => {
     expect(t04(90_000, [act('staff_completed', 85_000, 1)]).status).toBe('open')
     const twice = t04(90_000, [...claimAndComplete, act('staff_completed', 88_000, 3), act('still_in_use', 89_000, 4)])
     expect(twice.completedAtMs).toBe(85_000)
-    expect(twice.status).toBe('completed')
+    expect(twice.status).toBe('awaiting_verification')
   })
 
   it('a camera resolution before any completion closes the task by itself', () => {
@@ -110,8 +113,8 @@ describe('verification when the camera cannot see the table (SYNTHETIC)', () => 
   ]
 
   it('keeps the manual completion and never raises a review', () => {
-    const i = project(timeline, 500_000, actions).incidents[0]!
-    expect(i.status).toBe('completed')
+    const i = project(timeline, 500_000, actions, [], CV).incidents[0]!
+    expect(i.status).toBe('awaiting_verification')
     expect(i.verification).toBe('unavailable')
     expect(i.verificationGraceMs).toBe(30_000) // browser default when no API stored one
   })
@@ -128,19 +131,19 @@ describe('verification when the camera cannot see the table (SYNTHETIC)', () => 
 
 describe('Manager workflow figures', () => {
   it('reports measured intervals and the completion split', () => {
-    const at100 = workflowFromProjection(project(contract.timeline, 100_000, claimAndComplete))
+    const at100 = workflowFromProjection(project(contract.timeline, 100_000, claimAndComplete, [], CV))
     expect(at100.outstanding).toBe(0)
     expect(at100.awaitingVerification).toBe(1)
     expect(at100.alertToClaim.medianMs).toBe(4_000)
     expect(at100.assignmentToCompletion.medianMs).toBe(5_000)
     expect(at100.completions.staffOnlyUnverified).toBe(1)
 
-    const end = workflowFromProjection(project(contract.timeline, 119_000, claimAndComplete))
+    const end = workflowFromProjection(project(contract.timeline, 119_000, claimAndComplete, [], CV))
     expect(end.completions).toEqual({ staffCompleted: 1, cameraVerifiedAfterStaff: 1, staffOnlyUnverified: 0, cameraOnly: 0 })
     expect(end.completionToVerification.medianMs).toBe(34_000)
     expect(end.dirtyToReady.medianMs).toBe(88_000)
 
-    const unclaimed = workflowFromProjection(project(contract.timeline, 90_000, []))
+    const unclaimed = workflowFromProjection(project(contract.timeline, 90_000, [], [], CV))
     expect(unclaimed.outstanding).toBe(1)
     expect(unclaimed.unassigned).toBe(1)
     expect(unclaimed.alertToClaim.count).toBe(0)

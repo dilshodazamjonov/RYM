@@ -7,9 +7,10 @@ import type { OperationalEvent } from './events'
 export interface Diagnostic {
   code:
     | 'duplicate_conflict'
-    | 'duration_mismatch'
+    | 'repeated_opening'
+    | 'producer_duration_inconsistent'
+    | 'event_after_end'
     | 'resolution_without_open'
-    | 'event_after_resolution'
     | 'table_mismatch'
   message: string
   eventId: string

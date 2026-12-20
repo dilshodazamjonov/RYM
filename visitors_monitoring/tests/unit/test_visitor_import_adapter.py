@@ -181,7 +181,9 @@ def config(**changes: Any) -> str:
                 "zone": "window",
                 "seat_count": 4,
                 "excluded": False,
-                "table_outline": [[0.1, 0.1]],
+                "monitor_dirty": False,
+                "table_outline": [[0.1, 0.1], [0.3, 0.1], [0.3, 0.2]],
+                "seat_zones": [{"seat_id": "T01_A", "polygon": [[0, 0], [0.1, 0], [0.1, 0.1]]}],
             },
             {"table_id": "T02", "zone": "center", "seat_count": 2},
         ],
@@ -191,7 +193,7 @@ def config(**changes: Any) -> str:
     return json.dumps(document)
 
 
-def test_camera_config_keeps_only_inventory_fields() -> None:
+def test_camera_config_keeps_inventory_monitoring_and_geometry_only() -> None:
     inventory = parse_camera_config(config(), source_name="/x/y/cfg.json")
 
     assert inventory.camera_id == "hall"
@@ -200,6 +202,14 @@ def test_camera_config_keeps_only_inventory_fields() -> None:
         ("T01", "window", 4, False),
         ("T02", "center", 2, False),
     ]
+    t01, t02 = inventory.tables
+    # Stage 8B: monitoring settings and normalised geometry are kept; thresholds are not.
+    assert t01.monitor_dirty is False
+    assert t01.table_outline == ((0.1, 0.1), (0.3, 0.1), (0.3, 0.2))
+    assert t01.seat_zones is not None
+    assert t01.seat_zones[0].seat_id == "T01_A"
+    assert (t02.monitor_dirty, t02.table_outline, t02.seat_zones) == (True, None, None)
+    assert "thresholds" not in inventory.model_dump()
 
 
 @pytest.mark.parametrize(
@@ -210,6 +220,11 @@ def test_camera_config_keeps_only_inventory_fields() -> None:
         (config(tables={}), "'tables' must be a list"),
         (config(tables=[{"table_id": "T1", "seat_count": "4"}]), "tables\\[0\\]"),
         (config(tables=[{"table_id": "T1"}, {"table_id": "T1"}]), "unique"),
+        (config(tables=[{"table_id": "T1", "table_outline": [[0.1, 0.1]]}]), "tables\\[0\\]"),
+        (
+            config(tables=[{"table_id": "T1", "table_outline": [[0, 0], [1.5, 0], [0, 1]]}]),
+            "tables\\[0\\]",
+        ),
         ("[]", "expected a JSON object"),
     ],
 )

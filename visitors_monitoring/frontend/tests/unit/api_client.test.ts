@@ -111,7 +111,10 @@ describe('events adapter', () => {
     const loaded = loadApiRun({ ...run, mode: 'recorded', status: 'completed' } as never, events, 'hall')
     expect(loaded.durationMs).toBe(120000)
     expect(loaded.tables.map((t) => t.tableId)).toEqual(['T01', 'T02', 'T04'])
-    const m = computeManagerMetrics(loaded, project(loaded.timeline, 119_000))
+    // Stage 8B.1: with camera verification on, the time to clear is the camera's confirmation;
+    // in the MVP default it is the staff completion, and nobody pressed a button here.
+    const m = computeManagerMetrics(loaded, project(loaded.timeline, 119_000, [], [], { cameraVerification: true }))
+    expect(computeManagerMetrics(loaded, project(loaded.timeline, 119_000)).timeToClear).toMatchObject({ status: 'empty', value: '—' })
     expect(m.entries.status).toBe('unavailable')
     expect(m.queueWait.status).toBe('unavailable')
     expect(m.occupied).toMatchObject({ status: 'value', value: '0 / 3' })

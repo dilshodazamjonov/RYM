@@ -138,6 +138,14 @@ class LocationIssue(_Model):
     reason: str | None
 
 
+DirtyMonitoring = Literal["enabled", "disabled_in_config", "disabled"]
+
+
+class SeatZoneView(_Model):
+    seat_id: str
+    polygon: list[tuple[float, float]]
+
+
 class TableSnapshot(_Model):
     camera_id: str
     table_id: str
@@ -162,8 +170,22 @@ class TableSnapshot(_Model):
     available: bool = Field(
         description="clear, not excluded and without an active cleaning incident."
     )
-    requires_attention: bool = Field(
-        description="dirty or with an active (open or review) cleaning incident."
+    requires_attention: bool = Field(description="dirty or with an open cleaning incident.")
+    dirty_monitoring: DirtyMonitoring = Field(
+        default="enabled",
+        description="enabled | disabled_in_config (occupancy-only table, inventory "
+        "monitor_dirty false) | disabled (the producer switched dirty monitoring off).",
+    )
+    dirty_monitoring_disabled_at_ms: int | None = Field(
+        default=None, description="When the producer reported dirty monitoring switched off."
+    )
+    table_outline: list[tuple[float, float]] | None = Field(
+        default=None,
+        description="Tabletop polygon from the inventory, normalised image coordinates of "
+        "this camera (x right, y down, origin top-left); null when not configured.",
+    )
+    seat_zones: list["SeatZoneView"] | None = Field(
+        default=None, description="Seat polygons from the inventory (same coordinates)."
     )
     active_incident_id: str | None
     utilization: TableUtilization
@@ -219,7 +241,13 @@ class TablesAnalytics(_Model):
 
 # --- Cleaning incidents -------------------------------------------------------------------
 
-IncidentStatus = Literal["open", "review", "resolved"]
+IncidentStatus = Literal["open", "review", "resolved", "dismissed", "unconfirmed"]
+"""open: alert raised, not ended · resolved: camera-verified clearance
+(sustained_clear_verified) · review: guests sat down before clearing (ended, needs a
+person's review) · dismissed: dirty monitoring was switched off (ended, nothing was
+cleaned) · unconfirmed: the producer closed it with a cleaning_resolved whose reason is
+not sustained_clear_verified (ended, not a camera confirmation, needs review)."""
+
 ReviewStatus = Literal["not_requested", "requested"]
 
 
@@ -235,25 +263,84 @@ class CleaningIncident(_Model):
     run_id: str
     camera_id: str
     table_id: str
-    status: IncidentStatus = Field(description="open | review | resolved.")
-    active: bool = Field(description="status is open or review.")
+    status: IncidentStatus = Field(
+        description="open | resolved (camera-verified clearance) | review (guests sat down "
+        "before clearing; ended) | dismissed (dirty monitoring switched off; ended, not a "
+        "cleaning)."
+    )
+    active: bool = Field(description="status is open (every outcome ends the incident).")
+    camera_verified: bool = Field(
+        description="True only for status resolved: the camera confirmed sustained visible "
+        "clearance. A dismissal never verifies anything."
+    )
     review_status: ReviewStatus
     opened_at_ms: int | None = Field(description="ts_ms of cleaning_opened; null if missing.")
     opening_event_id: str | None
     review_requested_at_ms: int | None
-    resolved_at_ms: int | None
+    resolved_at_ms: int | None = Field(
+        description="ts_ms of a camera-verified cleaning_resolved (never a dismissal)."
+    )
     resolution_event_id: str | None
+    dismissed_at_ms: int | None = Field(
+        description="ts_ms of the dismissal (cleaning_dismissed, or a legacy "
+        "cleaning_resolved with a dismissal reason)."
+    )
+    dismissal_event_id: str | None
+    dismissal_reason: str | None
+    ended_at_ms: int | None = Field(
+        description="When the incident ended (resolution, review or dismissal), if it did."
+    )
     elapsed_since_open_ms: int | None = Field(
         description="as_of_ms - opened_at_ms while active; null when resolved or not opened."
     )
     alert_to_resolution_ms: int | None = Field(
-        description="resolved_at_ms - opened_at_ms (timestamp-derived)."
+        description="resolved_at_ms - opened_at_ms: alert to camera confirmation of a clear "
+        "surface. It is not hands-on cleaning time."
+    )
+    departure_at_ms: int | None = Field(
+        description="When the guests were last seen seated (producer departure_ms, contract "
+        "1.1). Null when the producer did not report it or nobody sat at the table."
     )
     dirty_since_ms: int | None = Field(
-        description="Start of the table's dirty state covering opened_at_ms, if observed."
+        description="Dirty classification time: start of the table's dirty episode covering "
+        "opened_at_ms (camera dropouts inside the episode do not restart it)."
     )
     dirty_start_observed: bool | None = Field(
-        description="False when the dirty state began at the table's first observation."
+        description="False when the dirty episode began at the table's first observation or "
+        "after a camera dropout, so the true classification time is earlier."
+    )
+    arrival_at_ms: int | None = Field(
+        description="When the guests before this incident sat down (producer arrival_ms, "
+        "contract 1.1); null when not reported or not observed."
+    )
+    occupancy_duration_ms: int | None = Field(
+        description="departure_at_ms - arrival_at_ms: how long those guests sat at the table "
+        "(both producer instants required)."
+    )
+    dirty_duration_ms: int | None = Field(
+        description="camera_clear_since_ms - departure_at_ms: how long the vacated table "
+        "stayed uncleared (camera-verified incidents with both producer instants only)."
+    )
+    turnaround_ms: int | None = Field(
+        description="resolved_at_ms - departure_at_ms: guests leave until the camera confirms "
+        "the table ready (camera-verified incidents with a reported departure only)."
+    )
+    departure_to_dirty_ms: int | None = Field(
+        description="dirty_since_ms - departure_at_ms: how long the producer waited (absence "
+        "grace) before classifying the vacated table as dirty."
+    )
+    producer_dirty_since_ms: int | None = Field(
+        description="The producer's incident start (dirty_since_ms on the cleaning events, "
+        "contract 1.1), exactly as produced."
+    )
+    camera_clear_since_ms: int | None = Field(
+        description="clear_since_ms of the resolution (contract 1.1): when the sustained "
+        "clear surface was first seen. resolved_at_ms is when it was confirmed."
+    )
+    unobserved_ms: int | None = Field(
+        description="Time the camera could not see the table (unknown) between dirty_since_ms "
+        "(or opened_at_ms) and the end of the incident or as_of_ms. Intervals spanning it "
+        "include time nobody could observe."
     )
     time_since_dirty_ms: int | None = Field(
         description="as_of_ms - dirty_since_ms while the incident is active."
@@ -272,7 +359,9 @@ class CleaningIncident(_Model):
     confidence: float | None
     reason: str | None = Field(description="Reason on cleaning_opened.")
     review_reason: str | None
-    resolution_reason: str | None
+    resolution_reason: str | None = Field(
+        description="Reason on cleaning_resolved (null for a dismissal; see dismissal_reason)."
+    )
     snapshot_path: str | None = Field(description="Evidence reference on cleaning_opened.")
     resolution_snapshot_path: str | None
     diagnostic_codes: list[str]
@@ -294,16 +383,25 @@ class CleaningPerformance(_Model):
     opened_incidents: int = Field(description="Incidents with an observed cleaning_opened.")
     active_incidents: int
     open_incidents: int
-    review_incidents: int
-    resolved_incidents: int
+    review_incidents: int = Field(description="Ended by review_needed (guests sat down first).")
+    resolved_incidents: int = Field(description="Camera-verified clearances only.")
+    unconfirmed_incidents: int = Field(
+        default=0,
+        description="Closed by a cleaning_resolved without the sustained_clear_verified reason.",
+    )
+    dismissed_incidents: int = Field(
+        default=0, description="Ended because dirty monitoring was switched off."
+    )
     incidents_missing_opening: int
     alert_to_resolution: DurationStats = Field(
-        description="Resolved incidents with both opening and resolution timestamps."
+        description="Alert to camera confirmation, camera-verified incidents only. Not "
+        "hands-on cleaning time."
     )
     oldest_active_incident: IncidentRef | None
     total_observed_dirty_ms: int = Field(description="Sum of dirty_ms over monitored tables.")
     dirty_to_clear: DurationStats = Field(
-        description="Completed dirty episodes (observed start, ended clear), all tables."
+        description="Completed dirty episodes (observed start, ended by a visible clear "
+        "state), all tables. A clear state caused by switching monitoring off is excluded."
     )
 
 

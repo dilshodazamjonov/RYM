@@ -4,6 +4,7 @@
  * Errors name the location and the field, never the offending value.
  */
 import {
+  TABLE_EVENT_TYPES,
   TABLE_STATES,
   VISITOR_EVENT_TYPES,
   type EventSource,
@@ -25,27 +26,33 @@ export class EventValidationError extends Error {
 type Json = Record<string, unknown>
 
 const COMMON = ['schema_version', 'event_id', 'run_id', 'camera_id', 'ts_ms', 'type', 'source', 'confidence']
-const TABLE_OPTIONAL = ['reason', 'snapshot_path']
+const TABLE_OPTIONAL = ['reason', 'snapshot_path', 'producer_camera_id', 'producer_ts_ms']
+const CLEANING_OPTIONAL = [...TABLE_OPTIONAL, 'dirty_since_ms']
 
 const FIELDS: Record<string, { required: string[]; optional: string[]; sources: EventSource[] }> = {
   table_state: {
     required: ['table_id', 'state'],
-    optional: ['prev_state', ...TABLE_OPTIONAL],
+    optional: ['prev_state', 'departure_ms', 'arrival_ms', ...TABLE_OPTIONAL],
     sources: ['table_pipeline'],
   },
   cleaning_opened: {
     required: ['table_id', 'incident_id', 'duration_ms'],
-    optional: TABLE_OPTIONAL,
+    optional: CLEANING_OPTIONAL,
     sources: ['table_pipeline'],
   },
   cleaning_resolved: {
     required: ['table_id', 'incident_id', 'duration_ms'],
-    optional: TABLE_OPTIONAL,
+    optional: [...CLEANING_OPTIONAL, 'clear_since_ms'],
     sources: ['table_pipeline'],
   },
   review_needed: {
     required: ['table_id', 'incident_id'],
-    optional: ['duration_ms', ...TABLE_OPTIONAL],
+    optional: ['duration_ms', ...CLEANING_OPTIONAL],
+    sources: ['table_pipeline'],
+  },
+  cleaning_dismissed: {
+    required: ['table_id', 'incident_id', 'duration_ms'],
+    optional: CLEANING_OPTIONAL,
     sources: ['table_pipeline'],
   },
   potential_location_issue: {
@@ -124,11 +131,24 @@ export function parseEvent(raw: unknown, where: string): OperationalEvent {
   for (const key of spec.required) {
     if (!(key in raw)) throw new EventValidationError(where, `missing required field '${key}'`)
   }
-  for (const key of ['table_id', 'incident_id', 'track_id', 'zone_id']) {
+  for (const key of ['table_id', 'incident_id', 'track_id', 'zone_id', 'producer_camera_id']) {
     if (key in raw) identifier(raw, key, where)
   }
   for (const key of ['reason', 'snapshot_path']) optionalText(raw, key, where)
   if ('duration_ms' in raw) strictInt(raw, 'duration_ms', where)
+  const ts = raw.ts_ms as number
+  if ('producer_ts_ms' in raw) strictInt(raw, 'producer_ts_ms', where)
+  for (const key of ['departure_ms', 'arrival_ms', 'dirty_since_ms', 'clear_since_ms']) {
+    if (key in raw && strictInt(raw, key, where) > ts) {
+      throw new EventValidationError(where, `field '${key}' must not be later than 'ts_ms'`)
+    }
+  }
+  if ('departure_ms' in raw && raw.state !== 'dirty') {
+    throw new EventValidationError(where, "field 'departure_ms' is only allowed on a dirty table_state")
+  }
+  if ('arrival_ms' in raw && raw.state !== 'occupied') {
+    throw new EventValidationError(where, "field 'arrival_ms' is only allowed on an occupied table_state")
+  }
 
   if (type === 'table_state') {
     const state = tableState(raw, 'state', where)
@@ -167,11 +187,11 @@ export function parseTablePipelineJsonl(text: string, sourceName: string): Opera
     for (const key of ['run_id', 'event_id', 'ts_ms', 'camera_id', 'type', 'table_id']) {
       if (!(key in record)) throw new EventValidationError(where, `missing required field '${key}'`)
     }
-    if (!['table_state', 'cleaning_opened', 'cleaning_resolved', 'review_needed'].includes(String(record.type))) {
+    if (!(TABLE_EVENT_TYPES as readonly string[]).includes(String(record.type))) {
       throw new EventValidationError(where, "field 'type' must be a table event type")
     }
-    if ('schema_version' in record || 'source' in record) {
-      throw new EventValidationError(where, "producer records must not carry 'schema_version' or 'source'")
+    if ('schema_version' in record || 'source' in record || 'producer_camera_id' in record || 'producer_ts_ms' in record) {
+      throw new EventValidationError(where, "producer records must not carry 'schema_version', 'source' or 'producer_camera_id'")
     }
     events.push(parseEvent({ ...record, schema_version: SCHEMA_VERSION, source: 'table_pipeline' }, where))
   })

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { FlaskConical } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { CafeMap, type Focus, type MapLayer } from '@/components/app/CafeMap'
-import { parseMapLayer } from '@/components/app/mapLayer'
+import { CafeMap, type Focus } from '@/components/app/CafeMap'
+import { useMapLayer } from '@/components/app/mapLayer'
 import { ActivityList, VisitorCards } from '@/components/app/VisitorActivity'
 import { catalogEntry } from '@/data/api/catalog'
 import { cameraAt } from '@/data/api/analytics'
@@ -17,23 +17,6 @@ import { requestFootage, setDetailsNote } from '@/state/presentation'
 import { useSession } from '@/state/session'
 
 const NO_MEDIA: never[] = []
-
-function urlLayer(): MapLayer {
-  return parseMapLayer(new URLSearchParams(window.location.search).get('layer'))
-}
-
-/** Keeps the map layer in the URL without touching the playhead (t), session or run. */
-function useMapLayer(): [MapLayer, (l: MapLayer) => void] {
-  const [layer, setLayer] = useState<MapLayer>(urlLayer)
-  const set = (l: MapLayer) => {
-    const url = new URL(window.location.href)
-    if (l === 'traffic') url.searchParams.delete('layer')
-    else url.searchParams.set('layer', l)
-    window.history.replaceState(null, '', url)
-    setLayer(l)
-  }
-  return [layer, set]
-}
 
 /**
  * Café Manager: entries and counter visits, the latest activity and where people spent time.
@@ -89,6 +72,7 @@ export default function DoorSummary() {
               ['Busiest cell', `${h.max_cell_person_seconds} person-seconds`],
               ['Window', `${clockLabel(h.window_from_ms)}–${clockLabel(h.included_until_ms)}, ${h.bins_included} one-second bins`],
               ['Grid', `${h.grid.width}×${h.grid.height}, ${h.grid.origin.replace('_', '-')} origin, normalised image coordinates`],
+              ['Drawing', 'One square per API cell, no smoothing; white = 0 person-seconds; colour = share of the busiest drawn cell (power 0.6)'],
               ['Mass check', h.mass_check.equal ? `cells sum equals the independent sum (${h.mass_check.cells_sum_ms} ms)` : 'MISMATCH'],
               ['Layout config', h.coverage.config ?? '—'],
             ],

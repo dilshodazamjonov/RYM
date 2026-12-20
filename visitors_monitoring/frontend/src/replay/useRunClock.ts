@@ -27,6 +27,11 @@ export interface RunClock {
   speed: Speed
   durationMs: number
   mediaDriven: boolean
+  /**
+   * Increments on every jump of the playhead (seek, restart, a new run) but not on playback,
+   * play, pause or a speed change. Lets observers tell forward playback from a seek.
+   */
+  seekCount: number
   play: () => void
   pause: () => void
   toggle: () => void
@@ -48,6 +53,7 @@ export function useRunClock(durationMs: number, resetKey: string, initialSpeed: 
   const [, setFrame] = useState(0)
   const media = useRef<MediaBinding | null>(null)
   const [mediaDriven, setMediaDriven] = useState(false)
+  const [seekCount, setSeekCount] = useState(0)
 
   // A new run (or source) always starts clean, keeping the chosen speed.
   // Skipped on mount so a play() issued by a child during mount is not undone.
@@ -57,6 +63,7 @@ export function useRunClock(durationMs: number, resetKey: string, initialSpeed: 
     if (key === lastKey.current) return
     lastKey.current = key
     setClock((c) => createClock(durationMs, c.speed))
+    setSeekCount((n) => n + 1)
   }, [durationMs, resetKey])
 
   const readMedia = useCallback((state: ClockState): ClockState => {
@@ -103,6 +110,7 @@ export function useRunClock(durationMs: number, resetKey: string, initialSpeed: 
     const binding = media.current
     if (binding) binding.video.currentTime = Math.max(0, (runMs - binding.offsetMs) / 1000)
     setClock((c) => seekClock(c, runMs, now()))
+    setSeekCount((n) => n + 1)
   }, [])
 
   const setSpeed = useCallback((speed: Speed) => {
@@ -114,6 +122,7 @@ export function useRunClock(durationMs: number, resetKey: string, initialSpeed: 
     const binding = media.current
     if (binding) binding.video.currentTime = 0
     setClock((c) => restartClock(c, now()))
+    setSeekCount((n) => n + 1)
   }, [])
 
   const bindMedia = useCallback(
@@ -141,6 +150,7 @@ export function useRunClock(durationMs: number, resetKey: string, initialSpeed: 
     speed: clock.speed,
     durationMs: clock.durationMs,
     mediaDriven,
+    seekCount,
     play,
     pause,
     toggle,

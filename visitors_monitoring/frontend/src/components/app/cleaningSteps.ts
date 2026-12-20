@@ -14,13 +14,18 @@ export interface Step {
 const who = (actor: string | null, me: string | null) => (actor ? `${actor}${me && actor === me ? ' (you)' : ''}` : 'this browser')
 
 /**
- * The six steps of one cleaning task, each from its own source:
+ * MVP (camera verification off, Stage 8B.1): five steps, Occupied → Needs cleaning → Alert
+ * (camera) → In progress → Completed (staff). The employee's completion is the last step.
+ *
+ * With camera verification on, the six steps of one cleaning task, each from its own source:
  * Occupied → Needs cleaning → Alert (camera) → Assigned → Staff completed (staff) → Camera verified.
- * Staff completion and camera verification are separate steps and never merged.
+ * Staff completion and camera verification are separate steps and never merged; only the
+ * camera's sustained clear surface completes the last step (never a monitoring switch-off).
  */
 export function cleaningSteps(incident: IncidentView, atMs: number, me: string | null = null): Step[] {
   const at = (ms: number | null) => (ms === null ? null : clockLabel(ms))
-  return [
+  const mvp = !incident.cameraVerification
+  const steps: Step[] = [
     {
       key: 'occupied',
       label: 'Occupied',
@@ -31,7 +36,7 @@ export function cleaningSteps(incident: IncidentView, atMs: number, me: string |
     {
       key: 'dirty',
       label: 'Needs cleaning',
-      detail: at(incident.dirtySinceMs) ?? 'Start not observed',
+      detail: (at(incident.dirtySinceMs) ?? 'Start not observed') + (incident.departureMs !== null ? ` · guests left ${clockLabel(incident.departureMs)}` : ''),
       state: incident.dirtySinceMs === null ? 'muted' : 'done',
       source: 'Camera',
     },
@@ -40,29 +45,43 @@ export function cleaningSteps(incident: IncidentView, atMs: number, me: string |
       key: 'assigned',
       label: 'Assigned',
       detail:
-        incident.acknowledgedAtMs === null
-          ? incident.resolvedAtMs !== null
+        incident.status === 'repeat'
+          ? 'Not needed · repeat alert for the same visit'
+          : incident.acknowledgedAtMs === null
+          ? incident.endedAtMs !== null
             ? 'Nobody took it'
             : 'Waiting for someone to take it'
           : `${clockLabel(incident.acknowledgedAtMs)} · ${who(incident.acknowledgedBy, me)}`,
-      state: incident.acknowledgedAtMs !== null ? 'done' : incident.resolvedAtMs !== null ? 'muted' : 'current',
+      state: incident.acknowledgedAtMs !== null ? 'done' : incident.endedAtMs !== null || incident.status === 'repeat' ? 'muted' : 'current',
       source: 'Staff',
     },
     {
       key: 'completed',
-      label: 'Staff completed',
+      label: mvp ? 'Completed' : 'Staff completed',
       detail:
-        incident.completedAtMs !== null
+        incident.status === 'repeat' && incident.repeatOf
+          ? `Already marked cleaned ${clockLabel(incident.repeatOf.completedAtMs)} · ${who(incident.repeatOf.completedBy, me)}`
+          : incident.completedAtMs !== null
           ? `${clockLabel(incident.completedAtMs)} · ${who(incident.completedBy, me)}`
           : incident.resolvedAtMs !== null
-            ? 'Not marked (camera closed it first)'
-            : 'Not marked yet',
+            ? mvp
+              ? 'Not marked (the camera saw it clear first)'
+              : 'Not marked (camera closed it first)'
+            : incident.endedAtMs !== null
+              ? 'Not marked (the request ended)'
+              : 'Not marked yet',
       state:
-        incident.completedAtMs !== null ? 'done' : incident.resolvedAtMs !== null ? 'muted' : incident.acknowledgedAtMs !== null ? 'current' : 'pending',
+        incident.completedAtMs !== null || incident.status === 'repeat'
+          ? 'done'
+          : incident.endedAtMs !== null
+            ? 'muted'
+            : incident.acknowledgedAtMs !== null
+              ? 'current'
+              : 'pending',
       source: 'Staff',
     },
-    verifiedStep(incident, atMs),
   ]
+  return mvp ? steps : [...steps, verifiedStep(incident, atMs)]
 }
 
 function verifiedStep(incident: IncidentView, atMs: number): Step {
@@ -78,6 +97,24 @@ function verifiedStep(incident: IncidentView, atMs: number): Step {
       return { ...base, detail: `Still uncleared at ${clockLabel(incident.reviewSinceMs ?? atMs)} · review requested`, state: 'warn' }
     case 'unavailable':
       return { ...base, detail: 'Unavailable · the camera cannot see this table; manual completion kept', state: 'warn' }
+    case 'monitoring_disabled':
+      return {
+        ...base,
+        detail: `Not verified · dirty monitoring switched off at ${clockLabel(incident.dismissedAtMs ?? atMs)}${incident.completedAtMs !== null ? '; manual completion kept' : ''}`,
+        state: 'muted',
+      }
+    case 'not_confirmed':
+      return {
+        ...base,
+        detail: `Not verified · closed at ${clockLabel(incident.unconfirmedAtMs ?? atMs)} without a confirmed clear surface${incident.completedAtMs !== null ? '; manual completion kept' : ''}`,
+        state: 'warn',
+      }
+    case 'reoccupied':
+      return {
+        ...base,
+        detail: `Not verified · guests sat down at ${clockLabel(incident.endedAtMs ?? atMs)} before clearing${incident.completedAtMs !== null ? '; manual completion kept' : ''}`,
+        state: 'warn',
+      }
     default:
       return { ...base, detail: 'Waiting for a clear surface', state: 'pending' }
   }

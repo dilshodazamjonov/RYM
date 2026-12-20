@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadContractRun } from '@/data/contract/contractSample'
 import { loadSampleRun } from '@/data/sample/sampleShift'
-import { activeQueue, project, type StaffAction } from '@/domain/projection'
+import { activeQueue, project, resolvedHistory, type StaffAction } from '@/domain/projection'
 import { tableKey } from '@/domain/events'
 import { buildTimeline } from '@/domain/timeline'
 
@@ -66,12 +66,14 @@ describe('contract sample fixture', () => {
     expect(table(contract, 68_000, 'T02').t?.state).toBe('clear')
   })
 
-  it('records diagnostics for supplied durations that disagree with the timeline, keeping originals', () => {
+  it('keeps producer durations in their own meaning without a false mismatch (Stage 8B)', () => {
+    // cleaning_opened.duration_ms is observed dirty time counted from the guests' departure,
+    // which the producer backdates before its dirty decision; it is not "opened - dirty state".
     const p = project(contract.timeline, 119_000)
-    const codes = p.diagnostics.map((d) => d.code)
-    expect(codes.filter((c) => c === 'duration_mismatch')).toHaveLength(2)
-    expect(p.incidents[0]!.hasDiagnostics).toBe(true)
+    expect(p.diagnostics.map((d) => d.code)).toEqual([])
+    expect(p.incidents[0]!.hasDiagnostics).toBe(false)
     expect(p.incidents[0]!.reportedOpenDurationMs).toBe(60_000)
+    expect(p.incidents[0]!.reportedResolvedDurationMs).toBe(98_000)
   })
 })
 
@@ -115,17 +117,22 @@ describe('synthetic sample scenario', () => {
     expect(t04(38_000, actions)?.status).toBe('acknowledged')
   })
 
-  it('respects review_needed from the producer', () => {
+  it('ends the request on review_needed from the producer (Stage 8B)', () => {
     const t06 = project(sample.timeline, 20_000).incidents.find((i) => i.tableId === 'T06')
-    expect(t06?.status).toBe('review')
+    expect(t06?.status).toBe('reoccupied')
     expect(t06?.reviewSource).toBe('review_needed')
+    expect(t06?.endedAtMs).toBe(20_000)
+    expect(t06?.verification).toBe('reoccupied')
+    // Before the review it was an open request.
+    expect(project(sample.timeline, 19_999).incidents.find((i) => i.tableId === 'T06')?.status).toBe('open')
   })
 
-  it('orders the active queue oldest unclaimed first, then acknowledged, then review', () => {
+  it('orders the active queue oldest unclaimed first and moves ended requests to history', () => {
     const at = project(sample.timeline, 36_000)
     const t04Key = at.incidents.find((i) => i.tableId === 'T04')!.key
-    const q = activeQueue(project(sample.timeline, 36_000, [{ incidentKey: t04Key, kind: 'acknowledge', atMs: 36_000, seq: 1 }]).incidents)
-    expect(q.map((i) => `${i.tableId}:${i.status}`)).toEqual(['T04:acknowledged', 'T06:review'])
+    const incidents = project(sample.timeline, 36_000, [{ incidentKey: t04Key, kind: 'acknowledge', atMs: 36_000, seq: 1 }]).incidents
+    expect(activeQueue(incidents).map((i) => `${i.tableId}:${i.status}`)).toEqual(['T04:acknowledged'])
+    expect(resolvedHistory(incidents).map((i) => `${i.tableId}:${i.status}`)).toEqual(['T09:resolved', 'T06:reoccupied'])
   })
 
   it('is deterministic across repeated seeks and identical inputs', () => {

@@ -6,7 +6,7 @@ import { loadSampleRun } from '@/data/sample/sampleShift'
 import type { LoadedRun, SourceKind } from '@/data/types'
 import { computeManagerMetrics, type ManagerMetrics } from '@/domain/metrics'
 import { managerMetricsFromSnapshot } from '@/data/api/snapshotMetrics'
-import { project, type Projection, type StaffAction, type StaffActionKind } from '@/domain/projection'
+import { LOCAL_CAMERA_VERIFICATION, project, type Projection, type StaffAction, type StaffActionKind } from '@/domain/projection'
 import { useRunClock, type RunClock } from '@/replay/useRunClock'
 import { SPEEDS, type Speed } from '@/replay/clock'
 import { useAnalyticsSync, type AnalyticsSync } from '@/data/api/useAnalyticsSync'
@@ -32,6 +32,11 @@ export interface Session {
    */
   staffMode: 'local' | 'shared' | 'needs-session' | 'checking'
   shared: SharedStaff
+  /**
+   * Stage 8B.1: camera verification after "Mark as cleaned". False (MVP default): the
+   * employee's completion closes the task. Shared sessions follow the API's setting.
+   */
+  cameraVerification: boolean
   selectedTableId: string | null
   selectTable: (tableId: string | null) => void
   /** Backend analytics snapshots (API source only), synced to the run clock. */
@@ -150,11 +155,16 @@ export function SessionProvider({ children, view }: { children: ReactNode; view:
   // Shared mode: only server-confirmed actions enter the projection. Local otherwise.
   const effectiveActions = staffMode === 'shared' ? shared.actions : staffMode === 'local' ? actions : NO_ACTIONS
 
+  // An API that predates Stage 8B.1 has no switch and always verified completions by camera.
+  const boardVerification = shared.board ? (shared.board.camera_verification_enabled ?? true) : null
+  const cameraVerification =
+    staffMode === 'shared' ? (boardVerification ?? shared.apiCameraVerification ?? false) : (shared.apiCameraVerification ?? LOCAL_CAMERA_VERIFICATION)
+
   const projection = useMemo(() => {
     if (!run) return null
     const known = run.tables.map((t) => ({ runId: t.runId, cameraId: t.cameraId, tableId: t.tableId }))
-    return project(run.timeline, clock.atMs, effectiveActions, known)
-  }, [run, clock.atMs, effectiveActions])
+    return project(run.timeline, clock.atMs, effectiveActions, known, { cameraVerification })
+  }, [run, clock.atMs, effectiveActions, cameraVerification])
 
   const analytics = useAnalyticsSync({
     enabled: sourceKind === 'api' && run !== null,
@@ -240,6 +250,7 @@ export function SessionProvider({ children, view }: { children: ReactNode; view:
     act: sharedAct,
     staffMode,
     shared,
+    cameraVerification,
     selectedTableId,
     selectTable,
     analytics,

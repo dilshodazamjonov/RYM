@@ -40,6 +40,8 @@ def cleaning(kind: str, ts: int, camera: str = "hall", **extra: Any) -> Event:
     }
     if kind != "review_needed":
         data.setdefault("duration_ms", 1000)
+    if kind == "cleaning_resolved":
+        data.setdefault("reason", "sustained_clear_verified")
     return parse_event(data)
 
 
@@ -203,8 +205,12 @@ def test_review_states() -> None:
     assert state.staff_status == "review_requested"
     assert state.staff_review is not None
     assert state.staff_review.requested_at_ms == 85_000
-    assert producer.staff_status == "review_requested"
+    # Stage 8B: the pipeline's review_needed ends the incident ("guests sat down first").
+    assert producer.staff_status == "reoccupied"
     assert producer.producer_review_at_ms == 88_000
+    assert producer.assignment_active is False
+    assert producer.verification.status == "reoccupied"
+    assert producer.elapsed_since_open_ms is None
 
 
 def test_board_overlays_actions_without_changing_incidents() -> None:

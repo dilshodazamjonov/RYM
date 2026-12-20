@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from delever_vision.detector import (
     CocoYoloTableDetector,
     HybridCctvTableDetector,
     TableCropClassifierDetector,
+    describe_detector_stages,
 )
 from delever_vision.live_process import run_live_table_process
 from delever_vision.reference_builder import (
@@ -103,6 +105,13 @@ def main() -> None:
 
     # Live outputs for Dilshod's site/backend
     parser.add_argument("--out-events", type=Path, required=True, help="Dilshod-contract JSONL output")
+    parser.add_argument(
+        "--out-manifest",
+        type=Path,
+        default=None,
+        help="Run manifest (contract 1.1: recording identity + ts convention). "
+        "Default: <out-events stem>.manifest.json next to the events file",
+    )
     parser.add_argument("--out-notifications", type=Path, default=None, help="Live notifications JSONL")
     parser.add_argument("--out-live-state", type=Path, default=None, help="Live floor status JSON")
     parser.add_argument("--out-video", type=Path, default=None, help="Optional annotated MP4 clip")
@@ -230,6 +239,13 @@ def main() -> None:
         tab_w = args.weights or "weights/table_state_yolo11n.pt"
         detector = CleanTableModelDetector(weights=tab_w)
 
+    # Say which stages actually run: a missing optional model never passes for the full detector.
+    stages = describe_detector_stages(
+        args.backend, detector, tableware_weights=args.tableware_weights
+    )
+    for warning in stages["warnings"]:
+        print(f"WARNING: {warning}", file=sys.stderr, flush=True)
+
     # Step 3: Stream video -> live events/notifications -> offline analytics
     result = run_live_table_process(
         video_path=video_path,
@@ -248,12 +264,16 @@ def main() -> None:
         stream_stdout=args.stream_stdout,
         realtime_pace=args.realtime_pace,
         max_seconds=args.max_seconds,
+        output_manifest_path=args.out_manifest
+        or args.out_events.with_name(args.out_events.stem + ".manifest.json"),
+        config_path=args.config,
     )
 
     summary: dict[str, object] = {
         "reference": ref_summary,
         "pipeline": asdict(result.stats),
         "notifications_emitted": len(result.notifications),
+        "stages": stages,
     }
     if result.analytics is not None:
         summary["offline_analytics"] = {

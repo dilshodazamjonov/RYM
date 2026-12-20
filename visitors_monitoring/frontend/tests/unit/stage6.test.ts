@@ -77,8 +77,22 @@ describe('café run catalog and empty intervals', () => {
     expect(d.media![2]!.fallbackFor).toBe(clip.file)
     // Calibration runs carry no D media.
     expect(catalogEntry('ve3_g421_cal_final_full')?.media).toBeUndefined()
-    // Stage 7 adds one SYNTHETIC table run for cleaning-workflow regression checks.
-    expect(RUN_CATALOG.filter((e) => e.kind === 'tables').map((e) => e.runId)).toEqual(['demo1', 'syn_s7_workflow'])
+    // Stage 7 adds one SYNTHETIC table run for cleaning-workflow regression checks; Stage 8B adds two
+    // SYNTHETIC outcome runs and one real (unvalidated) table-inference run without catalog media;
+    // Stage 8B.1 adds one SYNTHETIC repeat-alert / new-visit run.
+    expect(RUN_CATALOG.filter((e) => e.kind === 'tables').map((e) => e.runId)).toEqual([
+      'demo1',
+      'syn_s7_workflow',
+      'syn_s8b_producer_v1_1',
+      'syn_s8b_producer_e128e89',
+      'syn_s8b1_cycles',
+      'tbl8b_g421_cal_1650_v11',
+    ])
+    expect(catalogEntry('demo1')).toMatchObject({ illustrative: true, label: 'Dining hall · Scripted' })
+    const real = catalogEntry('tbl8b_g421_cal_1650_v11')!
+    expect(real.synthetic).toBeUndefined()
+    expect(real.label).toMatch(/Camera inference \(unvalidated\)/)
+    expect(real.media).toBeUndefined()
   })
 
   it('a camera with later events is a valid zero before its first event; otherwise unavailable', () => {
@@ -115,7 +129,14 @@ describe('local recordings and synthetic data', () => {
     expect(syn.label).toMatch(/Synthetic/)
     expect(syn.media).toBeUndefined()
     expect(syn.evaluation).toBeUndefined()
-    expect(RUN_CATALOG.filter((e) => e.synthetic).map((e) => e.runId)).toEqual(['syn_cafe_sample', 'syn_s7_workflow'])
+    expect(RUN_CATALOG.filter((e) => e.synthetic).map((e) => e.runId)).toEqual([
+      'syn_cafe_sample',
+      'syn_s7_workflow',
+      'syn_s8b_producer_v1_1',
+      'syn_s8b_producer_e128e89',
+      'syn_s8b1_cycles',
+    ])
+    for (const id of ['syn_s8b_producer_v1_1', 'syn_s8b_producer_e128e89']) expect(catalogEntry(id)!.label).toMatch(/Synthetic/)
     const s7 = catalogEntry('syn_s7_workflow')!
     expect(s7).toMatchObject({ synthetic: true, cameraId: 'hall', kind: 'tables' })
     expect(s7.label).toMatch(/Synthetic/)

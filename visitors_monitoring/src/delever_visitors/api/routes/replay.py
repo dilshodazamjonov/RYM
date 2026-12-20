@@ -7,10 +7,10 @@ requests never write.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, Response, status
+from fastapi import APIRouter, Path, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from delever_visitors.api.dependencies import ReplayServiceDep
+from delever_visitors.api.dependencies import ReplayServiceDep, get_settings
 from delever_visitors.api.routes import ERROR_RESPONSES, RunIdPath
 from delever_visitors.domain.actions import (
     ActionRequest,
@@ -41,6 +41,30 @@ class SessionCreateRequest(BaseModel):
         description="Reuse to reload a session on another client; omit for a fresh one.",
     )
     label: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+
+
+class CleaningWorkflowSettings(BaseModel):
+    camera_verification_enabled: bool = Field(
+        description="False (Stage 8B.1 MVP, default): an employee's 'Mark as cleaned' closes the "
+        "task. True: the camera must confirm a completion (Stage 7/8B)."
+    )
+    verification_grace_ms: int = Field(
+        description="Grace period after a completion when camera verification is on."
+    )
+
+
+@router.get(
+    "/cleaning-workflow",
+    response_model=CleaningWorkflowSettings,
+    summary="How staff completions are treated (deployment setting, the same for every run)",
+)
+async def cleaning_workflow(run_id: RunIdPath, request: Request) -> CleaningWorkflowSettings:
+    """Read-only; needs no database. Lets a client without a shared session follow the API."""
+    settings = get_settings(request)
+    return CleaningWorkflowSettings(
+        camera_verification_enabled=settings.enable_camera_verification,
+        verification_grace_ms=settings.cleaning_verification_grace_ms,
+    )
 
 
 class SessionResponse(BaseModel):

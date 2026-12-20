@@ -47,7 +47,7 @@ test.describe('replay (synthetic sample)', () => {
     await expect(page.getByTestId('scene-status')).toContainText('Vacant')
     await page.keyboard.press('ArrowRight')
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'open')
-    await expect(page.getByTestId('scene-status')).toContainText('Needs clearing · 00:00 since alert')
+    await expect(page.getByTestId('scene-status')).toContainText('Needs cleaning · 00:00 since alert')
 
     // Acknowledge at 40 s (keyboard only), then seek back before the action.
     await seekTo(page, 40)
@@ -128,10 +128,19 @@ test.describe('staff and manager', () => {
     await page.goto('/?autoplay=0#/staff')
     await seekTo(page, 40)
     await expect(page.getByRole('heading', { name: 'Floor tasks' })).toBeVisible()
-    await page.getByTestId('map-T06').click()
-    await expect(page.getByTestId('task-T06').getByRole('button', { name: /Table 06/ })).toHaveAttribute('aria-expanded', 'true')
-    await page.getByTestId('task-T04').getByRole('button', { name: /Table 04/ }).click()
+    // Stage 8B: T06's guests sat down at 20 s before clearing, so its request ended: it is a
+    // review record in History, not an active task.
+    await page.getByRole('tab', { name: /History/ }).click()
+    await expect(page.getByTestId('task-T06')).toHaveAttribute('data-status', 'reoccupied')
+    await expect(page.getByTestId('task-T06').getByTestId('task-label')).toHaveAttribute('data-term', 'Needs review')
+    await page.getByRole('tab', { name: /Active/ }).click()
+    const t04 = page.getByTestId('task-T04').getByRole('button', { name: /Table 04/ })
+    if ((await t04.getAttribute('aria-expanded')) !== 'true') await t04.click()
     await expect(page.getByTestId('map-T04')).toHaveAttribute('aria-pressed', 'true')
+    await page.getByTestId('map-T04').click() // the map toggles the same selection
+    await expect(t04).toHaveAttribute('aria-expanded', 'false')
+    await page.getByTestId('map-T04').click()
+    await expect(t04).toHaveAttribute('aria-expanded', 'true')
     await page.getByTestId('task-T04').getByRole('button', { name: 'Still in use' }).click()
     await expect(page.getByTestId('task-T04')).toHaveAttribute('data-status', 'review')
 
@@ -142,7 +151,7 @@ test.describe('staff and manager', () => {
     await page.getByRole('link', { name: 'Manager' }).click()
     await expect(page.getByRole('heading', { name: 'Shift overview' })).toBeVisible()
     await expect(page.getByTestId('kpi-Occupied now')).toContainText(`${occupiedOnMap} / 12`)
-    await expect(page.getByTestId('kpi-Occupied now')).toContainText(`${active} tables awaiting checks`)
+    await expect(page.getByTestId('kpi-Occupied now')).toContainText(`${active} ${active === 1 ? 'table' : 'tables'} awaiting checks`)
     await expect(page.getByLabel('Replay controls')).toContainText('00:40')
   })
 
@@ -180,7 +189,9 @@ test.describe('contract sample', () => {
     await seekTo(page, 119)
     await expect(page.getByTestId('task-T04')).toHaveCount(0)
     await openDetails(page)
-    await expect(page.getByTestId('diagnostics')).toContainText('2 data notes')
+    // Stage 8B: producer durations keep their own meaning; the sample has no inconsistency, so
+    // the two former "duration mismatch" notes (a misreading of backdated durations) are gone.
+    await expect(page.getByTestId('diagnostics')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await page.getByRole('link', { name: 'Staff' }).click()
     await expect(page.getByText('schematic, not to scale')).toBeVisible()
@@ -230,7 +241,7 @@ test.describe('API adapter against intercepted responses (no live backend)', () 
       return route.fulfill({ json: { items: events.slice(0, 6), next_cursor: 'ev1.p2' } })
     })
     await page.goto('/?source=api&autoplay=0#/replay')
-    await expect(page.getByTestId('scenario')).toContainText('Table sample · Recorded')
+    await expect(page.getByTestId('scenario')).toContainText('Hall demo · Illustrative')
     await openDetails(page)
     await expect(page.getByText('11 events · 2 pages')).toBeVisible()
     await page.keyboard.press('Escape')

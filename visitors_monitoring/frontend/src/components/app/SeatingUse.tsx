@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { catalogEntry } from '@/data/api/catalog'
 import { clockLabel, durationLabel, tableName } from '@/domain/format'
 import { useSession } from '@/state/session'
 import { FloorMap } from './FloorMap'
@@ -18,6 +19,7 @@ export function SeatingUse() {
   const selected = metrics.utilization.entries.find((e) => e.tableId === selectedId)
   const zone = run.tables.find((t) => t.tableId === selectedId)?.zone
   const illustrative = metrics.utilization.provenance === 'illustrative'
+  const unvalidated = catalogEntry(run.runId)?.unvalidatedTables === true
   if (run.tables.length === 0) {
     return (
       <section aria-labelledby="seating-title" className="flex min-h-0 flex-col gap-3 rounded-2xl border bg-card p-5">
@@ -43,10 +45,12 @@ export function SeatingUse() {
         <h2 id="seating-title" className="text-[21px] font-bold tracking-[-0.02em]">
           Seating use
         </h2>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground" data-testid="seating-provenance">
           {illustrative
             ? 'Time occupied, illustrative'
-            : metrics.utilization.provenance === 'api'
+            : unvalidated
+              ? `Unvalidated camera inference · diagnostic only · API at ${clockLabel(metrics.snapshotAsOfMs ?? 0)}`
+              : metrics.utilization.provenance === 'api'
               ? `Observed occupancy, unknown time excluded · API at ${clockLabel(metrics.snapshotAsOfMs ?? 0)}`
               : 'Share of observed time occupied'}
         </p>

@@ -11,6 +11,15 @@ Events emitted:
 - `cleaning_opened` once per dirty episode after `cleaning_alert_delay_ms` of observed dirty time
 - `cleaning_resolved` after sustained visible clearing (`clear_confirm_ms`), with the same `incident_id`
 - `review_needed` if a dirty table with an open incident is reoccupied before visible clearing
+  (this ends the incident)
+- `cleaning_dismissed` (contract 1.1) if dirty monitoring is switched off while an
+  incident is open. This is not a cleaning and never emits `cleaning_resolved`.
+
+Timing fields (contract 1.1): the occupied `table_state` carries `arrival_ms` (start
+of the sustained seated presence that confirmed it), the dirty `table_state` after a
+departure carries `departure_ms` (when the guests were last seen); every cleaning event carries
+`dirty_since_ms` (the incident start); `cleaning_resolved` carries `clear_since_ms`
+(start of the sustained clear interval it confirms).
 """
 
 from __future__ import annotations
@@ -98,22 +107,28 @@ class TableStateMachine:
         self.events: list[TableEvent] = []
 
     def disable_dirty_status(
-        self, ts_ms: int, *, reason: str = "dirty_disabled_by_system"
+        self, ts_ms: int, *, reason: str = "dirty_monitoring_disabled"
     ) -> list[TableEvent]:
-        """Disable dirty detection on this table and cleanly close any active dirty/cleaning state."""
+        """Switch dirty monitoring off for this table.
+
+        An open incident is *dismissed* (`cleaning_dismissed`), never resolved: nobody
+        cleaned the table and the camera verified nothing. A dirty table becomes
+        `clear` with the same reason, meaning "no longer monitored for dirt", not
+        "cleared".
+        """
         self.cfg = self.cfg.model_copy(update={"enable_dirty_detection": False})
         emitted: list[TableEvent] = []
         if self.open_incident is not None:
             inc = self.open_incident
-            total_delay_ms = max(0, ts_ms - inc.dirty_started_ts_ms)
             emitted.append(
                 self._emit(
                     ts_ms,
-                    "cleaning_resolved",
+                    "cleaning_dismissed",
                     incident_id=inc.incident_id,
-                    duration_ms=total_delay_ms,
+                    duration_ms=max(0, ts_ms - inc.dirty_started_ts_ms),
                     confidence=1.0,
                     reason=reason,
+                    dirty_since_ms=inc.dirty_started_ts_ms,
                 )
             )
             self.open_incident = None
@@ -151,6 +166,10 @@ class TableStateMachine:
         confidence: float | None = None,
         reason: str | None = None,
         snapshot_path: str | None = None,
+        departure_ms: int | None = None,
+        dirty_since_ms: int | None = None,
+        clear_since_ms: int | None = None,
+        arrival_ms: int | None = None,
     ) -> TableEvent:
         detail = f"{state.value if state else ''}|{incident_id or ''}|{reason or ''}"
         event = TableEvent(
@@ -174,6 +193,10 @@ class TableStateMachine:
             confidence=round(confidence, 3) if confidence is not None else None,
             reason=reason,
             snapshot_path=snapshot_path,
+            departure_ms=departure_ms,
+            dirty_since_ms=dirty_since_ms,
+            clear_since_ms=clear_since_ms,
+            arrival_ms=arrival_ms,
         )
         self.events.append(event)
         return event
@@ -186,6 +209,8 @@ class TableStateMachine:
         confidence: float | None = None,
         reason: str | None = None,
         snapshot_path: str | None = None,
+        departure_ms: int | None = None,
+        arrival_ms: int | None = None,
     ) -> list[TableEvent]:
         if new_state == self.state:
             return []
@@ -203,6 +228,8 @@ class TableStateMachine:
             confidence=confidence,
             reason=reason,
             snapshot_path=snapshot_path,
+            departure_ms=departure_ms,
+            arrival_ms=arrival_ms,
         )
         return [ev]
 
@@ -396,6 +423,7 @@ class TableStateMachine:
                         obs.ts_ms,
                         confidence=obs.confidence,
                         reason="guests_seated",
+                        arrival_ms=max(0, self._visit_started_ts_ms),
                     )
                 )
         else:
@@ -466,6 +494,7 @@ class TableStateMachine:
                     confidence=obs.confidence,
                     reason="departure_with_items",
                     snapshot_path=obs.snapshot_path,
+                    departure_ms=departure_ts,
                 )
             )
             emitted.extend(self._maybe_open_incident(obs))
@@ -509,6 +538,8 @@ class TableStateMachine:
                             confidence=obs.confidence,
                             reason="sustained_clear_verified",
                             snapshot_path=obs.snapshot_path,
+                            dirty_since_ms=inc.dirty_started_ts_ms,
+                            clear_since_ms=clear_started_ts,
                         )
                     )
                     self.open_incident = None
@@ -548,6 +579,7 @@ class TableStateMachine:
                             confidence=obs.confidence,
                             reason="reoccupied_before_clearing",
                             snapshot_path=obs.snapshot_path,
+                            dirty_since_ms=inc.dirty_started_ts_ms,
                         )
                     )
                     self.open_incident = None
@@ -558,6 +590,7 @@ class TableStateMachine:
                         obs.ts_ms,
                         confidence=obs.confidence,
                         reason="reoccupied_before_clearing",
+                        arrival_ms=max(0, self._visit_started_ts_ms),
                     )
                 )
                 return emitted
@@ -596,5 +629,6 @@ class TableStateMachine:
             confidence=obs.confidence,
             reason="dirty_threshold_exceeded",
             snapshot_path=obs.snapshot_path,
+            dirty_since_ms=dirty_start,
         )
         return [ev]
