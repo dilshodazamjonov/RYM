@@ -120,7 +120,7 @@
 
 <script>
 (() => {
-  // ---------- deterministic illustrative data (60 days × 16 opening hours × 4 branches) ----------
+  // ---------- branches (no figures connected yet) ----------
   const BRANCHES = [
     { id: 'magic',    name: 'Magic City', scale: 1.00, aov: 98000,  occ: 0.71, resp: 102, newShare: 0.36, trend: 0.0045 },
     { id: 'c1',       name: 'C1',         scale: 0.78, aov: 92000,  occ: 0.64, resp: 118, newShare: 0.33, trend: 0.0035 },
@@ -209,90 +209,6 @@
     for (const id of ['cap-traffic', 'cap-revenue', 'cap-nr']) $(id).textContent = 'No data yet';
     for (const ch of Object.values(charts)) { ch.data.datasets.forEach(d => (d.data = [])); ch.update(); }
     $('tbody').innerHTML = BRANCHES.map(b => `<tr class="${b.id === sel ? 'sel' : ''}"><td>${b.name}</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>`).join('');
-    return;
-    const sel = $('branch').value, days = Number($('range').value);
-    const ids = sel === 'all' ? BRANCHES.map(b => b.id) : [sel];
-    const cur = agg(ids, days), prev = agg(ids, days, days);
-    const label = sel === 'all' ? 'Feed Up · all branches' : BRANCHES.find(b => b.id === sel).name;
-    const rangeTxt = { 1: 'Today, 20 December 2026', 7: 'Last 7 days · 14–20 December 2026', 30: 'Last 30 days · 21 November – 20 December 2026' }[days];
-    $('heading').textContent = label;
-    $('subhead').textContent = `${rangeTxt} · ${ids.length > 1 ? `${ids.length} branches` : 'Feed Up'}`;
-
-    $('k-customers').textContent = nf.format(cur.cust);
-    $('k-customers-d').innerHTML = `${signed(growth(cur.cust, prev.cust))} · ${nf.format(Math.round(cur.cust / days))} per day`;
-    $('k-revenue').innerHTML = `${fmtUZS(cur.revenue)} <small>UZS</small>`;
-    $('k-revenue-d').innerHTML = `${signed(growth(cur.revenue, prev.revenue))} · ${nf.format(cur.orders)} orders`;
-    $('k-aov').innerHTML = `${nf.format(Math.round(cur.aov / 100) * 100)} <small>UZS</small>`;
-    $('k-aov-d').innerHTML = signed(growth(cur.aov, prev.aov));
-    $('k-occ').textContent = pct(cur.occ * 100);
-    $('k-occ-d').innerHTML = `${signed(growth(cur.occ, prev.occ))} · peak-hour seating`;
-    $('k-resp').textContent = fmtTime(cur.resp);
-    const dr = growth(cur.resp, prev.resp);
-    $('k-resp-d').innerHTML = `<span class="${dr <= 0 ? 'up' : 'down'}">${dr <= 0 ? '▼' : '▲'} ${Math.abs(dr).toFixed(1)}%</span> · alert to cleaned`;
-    const g = growth(cur.cust, prev.cust);
-    $('k-growth').innerHTML = `<span class="${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${g.toFixed(1)}%</span>`;
-
-    // Traffic through the day
-    charts.traffic.data.datasets[0].data = cur.hours;
-    charts.traffic.data.datasets[1].data = prev.hours;
-    $('cap-traffic').textContent = `Average customers per hour, ${days === 1 ? 'today vs yesterday' : `this ${days}-day period vs the previous one`}`;
-    charts.traffic.update();
-
-    // Peak hours: top 3 highlighted
-    const top = [...cur.hours].map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[1]);
-    charts.peak.data.datasets[0].data = cur.hours;
-    charts.peak.data.datasets[0].backgroundColor = cur.hours.map((_, i) => top.includes(i) ? C.brand : C.brand3);
-    charts.peak.update();
-
-    // Branch comparison (always all branches; selected one emphasised)
-    const per = BRANCHES.map(b => ({ b, cur: agg([b.id], days), prev: agg([b.id], days, days) }));
-    charts.branches.data.datasets[0].data = per.map(p => p.cur.revenue / 1e6);
-    charts.branches.data.datasets[0].backgroundColor = per.map(p => sel === 'all' || p.b.id === sel ? C.brand : C.brand3);
-    charts.branches.data.datasets[1].data = per.map(p => p.cur.cust);
-    charts.branches.update();
-
-    // Revenue trend: hourly today, daily otherwise
-    if (days === 1) {
-      const rows = cur.rows;
-      charts.revenue.data.labels = HOURS.map(hh);
-      const share = HOURS.map((_, h) => sum(rows, r => r.hours[h]) / (cur.cust || 1));
-      charts.revenue.data.datasets[0].data = share.map(s => s * cur.revenue / 1e6);
-      charts.revenue.data.datasets[1].data = share.map(s => Math.round(s * cur.orders));
-      $('cap-revenue').textContent = 'Revenue (M UZS) and orders by hour, today';
-    } else {
-      const byDay = Array.from({ length: days }, (_, i) => DAYS - days + i);
-      charts.revenue.data.labels = byDay.map(d => data.magic[d].date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
-      charts.revenue.data.datasets[0].data = byDay.map(d => sum(ids, id => data[id][d].revenue) / 1e6);
-      charts.revenue.data.datasets[1].data = byDay.map(d => sum(ids, id => data[id][d].orders));
-      $('cap-revenue').textContent = 'Daily revenue (M UZS) and orders';
-    }
-    charts.revenue.update();
-
-    // Table
-    const best = per.reduce((a, p) => p.cur.revenue > a.cur.revenue ? p : a, per[0]);
-    $('tbody').innerHTML = [...per].sort((a, b) => b.cur.revenue - a.cur.revenue).map(p => `
-      <tr class="${p === best ? 'best' : ''} ${p.b.id === sel ? 'sel' : ''}">
-        <td>${p.b.name}${p === best ? '<span class="top">Top</span>' : ''}</td>
-        <td class="num">${nf.format(p.cur.cust)}</td>
-        <td class="num">${fmtUZS(p.cur.revenue)} UZS</td>
-        <td class="num">${pct(p.cur.occ * 100)}</td>
-        <td class="num">${fmtTime(p.cur.resp)}</td>
-        <td class="num">${signed(growth(p.cur.cust, p.prev.cust))}</td>
-      </tr>`).join('');
-
-    // Customer analytics
-    charts.nr.data.datasets[0].data = [cur.newC, cur.cust - cur.newC];
-    $('cap-nr').textContent = `${nf.format(cur.cust)} customers · ${(cur.newC / cur.cust * 100).toFixed(1)}% new`;
-    charts.nr.update();
-    const band = (a, b) => sum(HOURS.map((h, i) => [h, i]).filter(([h]) => h >= a && h <= b), ([, i]) => cur.hours[i]);
-    const tot = sum(cur.hours, v => v) || 1;
-    charts.tod.data.datasets[0].data = [band(8, 11), band(12, 15), band(16, 18), band(19, 23)].map(v => v / tot * 100);
-    charts.tod.update();
-    const most = [...per].sort((a, b) => b.cur.cust - a.cur.cust);
-    charts.most.data.labels = most.map(p => p.b.name);
-    charts.most.data.datasets[0].data = most.map(p => p.cur.cust);
-    charts.most.data.datasets[0].backgroundColor = most.map(p => sel === 'all' || p.b.id === sel ? C.brand : C.brand3);
-    charts.most.update();
   }
   $('branch').addEventListener('change', render);
   $('range').addEventListener('change', render);
