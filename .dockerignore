@@ -1,0 +1,28 @@
+# Allow-list: the image gets source, migrations, configs and Git-shipped sample data only.
+# Recordings, model weights, outputs, databases, environments and local stack state stay out.
+*
+!Dockerfile
+!visitors_monitoring/pyproject.toml
+!visitors_monitoring/uv.lock
+!visitors_monitoring/README.md
+!visitors_monitoring/alembic.ini
+!visitors_monitoring/src/
+!visitors_monitoring/migrations/
+!visitors_monitoring/config/
+!visitors_monitoring/deploy/
+!visitors_monitoring/frontend/package.json
+!visitors_monitoring/frontend/package-lock.json
+!visitors_monitoring/frontend/index.html
+!visitors_monitoring/frontend/vite.config.ts
+!visitors_monitoring/frontend/vite-local-media.ts
+!visitors_monitoring/frontend/components.json
+!visitors_monitoring/frontend/tsconfig*.json
+!visitors_monitoring/frontend/public/
+!visitors_monitoring/frontend/src/
+!visitors_monitoring/frontend/fixtures/syn_cafe_sample/
+!unoccupied_tables/handoff/sample_table_events.jsonl
+!unoccupied_tables/configs/sample_camera_hall.json
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
