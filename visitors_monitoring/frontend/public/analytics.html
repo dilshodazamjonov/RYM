@@ -80,7 +80,7 @@
       <h1 id="heading">All branches</h1>
       <p class="sub" id="subhead"></p>
     </div>
-    <span class="badge" title="Generated sample figures for demonstration; not measured results">Illustrative branch data</span>
+    <span class="badge" title="Branch figures appear here once cameras and sales data are connected">Awaiting branch data</span>
   </div>
 
   <section class="kpis" aria-label="Key figures">
@@ -102,7 +102,7 @@
   </div>
 
   <section class="card" style="margin-bottom:18px">
-    <h2>Branch performance</h2><p class="cap">Selected period · best-performing branch by revenue highlighted</p>
+    <h2>Branch performance</h2><p class="cap">Selected period</p>
     <div class="tablewrap"><table>
       <thead><tr><th>Branch</th><th class="num">Customers</th><th class="num">Revenue</th><th class="num">Occupancy</th><th class="num">Response time</th><th class="num">Growth</th></tr></thead>
       <tbody id="tbody"></tbody>
@@ -116,7 +116,7 @@
     <section class="card"><h2>Most visited branches</h2><p class="cap">Customers in the selected period</p><div class="ch sm"><canvas id="c-most"></canvas></div></section>
   </div>
 </main>
-<footer class="wrap">Illustrative branch data: generated sample figures for demonstration, not measured results. RYM · Business Analytics.</footer>
+<footer class="wrap">Figures appear once branch cameras and sales data are connected. RYM · Business Analytics.</footer>
 
 <script>
 (() => {
@@ -130,28 +130,9 @@
   // Relative hourly traffic: breakfast, lunch peak, evening peak.
   const PROFILE = [6, 9, 11, 10, 14, 22, 24, 15, 10, 9, 12, 18, 23, 21, 14, 7];
   const DAYS = 60;
-  let seed = 20261220;
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
-  const data = {}; // data[branch][day] = { hours:[customers], orders, revenue, occ, resp, newC }
-  for (const b of BRANCHES) {
-    data[b.id] = [];
-    for (let d = 0; d < DAYS; d++) {          // d = 0 oldest … DAYS-1 today
-      const date = new Date(2026, 11, 20 - (DAYS - 1 - d));
-      const wd = date.getDay();
-      const weekend = wd === 0 || wd === 6 ? 1.22 : wd === 5 ? 1.1 : 1;
-      const dayF = weekend * (1 + b.trend * (d - DAYS)) * (0.93 + rnd() * 0.14);
-      const hours = PROFILE.map(p => Math.max(0, Math.round(p * 2.1 * b.scale * dayF * (0.85 + rnd() * 0.3))));
-      const cust = hours.reduce((a, v) => a + v, 0);
-      const orders = Math.round(cust * 0.8);
-      const aov = b.aov * (0.95 + rnd() * 0.1);
-      data[b.id].push({
-        date, hours, cust, orders, revenue: Math.round(orders * aov),
-        occ: Math.min(0.95, b.occ * weekend * (0.94 + rnd() * 0.1)),
-        resp: Math.round(b.resp * (0.88 + rnd() * 0.24)),
-        newC: Math.round(cust * b.newShare * (0.9 + rnd() * 0.2)),
-      });
-    }
-  }
+  // No branch data is connected yet: every figure shows as unavailable (never invented, never zero).
+  const data = {};
+  for (const b of BRANCHES) data[b.id] = [];
 
   // ---------- aggregation ----------
   const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
@@ -218,6 +199,17 @@
 
   // ---------- render ----------
   function render() {
+    const sel = $('branch').value, days = Number($('range').value);
+    const label = sel === 'all' ? 'Feed Up · all branches' : BRANCHES.find(b => b.id === sel).name;
+    const rangeTxt = { 1: 'Today', 7: 'Last 7 days', 30: 'Last 30 days' }[days];
+    $('heading').textContent = label;
+    $('subhead').textContent = `${rangeTxt} · no data connected yet`;
+    for (const id of ['k-customers', 'k-revenue', 'k-aov', 'k-occ', 'k-resp', 'k-growth']) $(id).textContent = '—';
+    for (const id of ['k-customers-d', 'k-revenue-d', 'k-aov-d', 'k-occ-d', 'k-resp-d']) $(id).textContent = 'No data yet';
+    for (const id of ['cap-traffic', 'cap-revenue', 'cap-nr']) $(id).textContent = 'No data yet';
+    for (const ch of Object.values(charts)) { ch.data.datasets.forEach(d => (d.data = [])); ch.update(); }
+    $('tbody').innerHTML = BRANCHES.map(b => `<tr class="${b.id === sel ? 'sel' : ''}"><td>${b.name}</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>`).join('');
+    return;
     const sel = $('branch').value, days = Number($('range').value);
     const ids = sel === 'all' ? BRANCHES.map(b => b.id) : [sel];
     const cur = agg(ids, days), prev = agg(ids, days, days);
