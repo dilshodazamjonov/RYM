@@ -11,7 +11,7 @@ import { useRunClock, type RunClock } from '@/replay/useRunClock'
 import { SPEEDS, type Speed } from '@/replay/clock'
 import { useAnalyticsSync, type AnalyticsSync } from '@/data/api/useAnalyticsSync'
 import { useSharedStaff, type SharedStaff } from '@/data/api/useSharedStaff'
-import type { View } from '@/views/routes'
+import { isManagerView, type View } from '@/views/routes'
 
 export interface Session {
   sourceKind: SourceKind
@@ -91,7 +91,7 @@ export function SessionProvider({ children, view }: { children: ReactNode; view:
   const runKey = run ? `${run.provenance.kind}:${run.runId}:${run.cameraId}` : `none:${sourceKind}`
   const clock = useRunClock(run?.durationMs ?? 0, runKey, initialSpeed())
   const [summary, setSummary] = useState<boolean>(
-    () => view === 'manager' && !new URLSearchParams(window.location.search).has('t'),
+    () => isManagerView(view) && !new URLSearchParams(window.location.search).has('t'),
   )
   const summaryActive = summary && sourceKind === 'api' && run !== null && !clock.playing
   const managerAtMs = summaryActive && run ? run.durationMs : clock.atMs

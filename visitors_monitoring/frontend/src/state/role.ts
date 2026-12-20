@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react'
 import { RESTAURANT } from '@/config/restaurant'
 import { DEFAULT_API_BASE } from '@/data/api/client'
-import type { View } from '@/views/routes'
+import { isManagerView, type View } from '@/views/routes'
 
 export type Role = 'staff' | 'manager'
 const KEY = 'rym.role'
@@ -42,15 +42,21 @@ export function useStoredRole(): Role | null {
 /** The role in effect: the stored choice, else inferred from the view a deep link opened. */
 export function effectiveRole(stored: Role | null, view: View): Role {
   if (stored) return stored
-  return view === 'manager' ? 'manager' : 'staff'
+  return isManagerView(view) ? 'manager' : 'staff'
 }
 
 export const ROLE_LABEL: Record<Role, string> = { staff: 'Staff', manager: 'Manager' }
 
-/** Navigation per role (Replay only when enabled). */
+/** Navigation per role (Replay only when enabled). Manager: Overview, Floor analytics, Replay. */
 export function roleNav(role: Role): { view: View; label: string }[] {
-  const main = role === 'staff' ? { view: 'staff' as View, label: 'Floor tasks' } : { view: 'manager' as View, label: 'Overview' }
-  return RESTAURANT.features.replay ? [main, { view: 'replay', label: 'Replay' }] : [main]
+  const main: { view: View; label: string }[] =
+    role === 'staff'
+      ? [{ view: 'staff', label: 'Floor tasks' }]
+      : [
+          { view: 'manager', label: 'Overview' },
+          { view: 'floor', label: 'Floor analytics' },
+        ]
+  return RESTAURANT.features.replay ? [...main, { view: 'replay', label: 'Replay' }] : main
 }
 
 /** The home URL of a role: the first configured run the API has, else the offline view. */

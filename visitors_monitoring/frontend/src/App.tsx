@@ -8,6 +8,7 @@ import { SyncChip } from '@/components/app/DataState'
 import { DemoBar, DemoEntry, DemoNotification } from '@/demo/DemoChrome'
 import { DemoProvider } from '@/demo/DemoProvider'
 import { SessionProvider } from '@/state/session'
+import { FloorAnalyticsView } from '@/views/FloorAnalyticsView'
 import { ManagerView } from '@/views/ManagerView'
 import { ReplayView } from '@/views/ReplayView'
 import { useView, type View } from '@/views/routes'
@@ -24,7 +25,7 @@ function Shell({ view }: { view: View }) {
       <DemoEntry />
       <SyncChip testId="sync-status" srOnly />
       <div id="main" className="flex flex-1 flex-col">
-        {view === 'staff' ? <StaffView /> : view === 'manager' ? <ManagerView /> : <ReplayView />}
+        {view === 'staff' ? <StaffView /> : view === 'manager' ? <ManagerView /> : view === 'floor' ? <FloorAnalyticsView /> : <ReplayView />}
       </div>
       <DemoNotification view={view} />
     </div>

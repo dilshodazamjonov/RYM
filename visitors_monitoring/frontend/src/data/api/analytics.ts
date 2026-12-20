@@ -127,6 +127,8 @@ export interface TableSnapshot {
     reliable_observed_ms: number
     occupancy_pct: number | null
     observation_coverage_pct: number | null
+    /** Guests' stays that ended by the as-of instant (absent on older APIs). */
+    completed_occupancy_episodes?: Stats
   }
 }
 

@@ -1,4 +1,4 @@
-import { ArrowLeftRight, BarChart3, ListChecks, MonitorPlay, PanelRightOpen } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, ListChecks, Map as MapIcon, MonitorPlay, PanelRightOpen } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -12,7 +12,7 @@ import { RestaurantMark } from '@/views/RoleLanding'
 import type { View } from '@/views/routes'
 import { DetailsPanel } from './DetailsPanel'
 
-const ICON: Record<View, typeof ListChecks> = { staff: ListChecks, manager: BarChart3, replay: MonitorPlay }
+const ICON: Record<View, typeof ListChecks> = { staff: ListChecks, manager: BarChart3, floor: MapIcon, replay: MonitorPlay }
 
 export function Logo({ role }: { role: Role }) {
   return (
@@ -50,7 +50,7 @@ export function ViewNav({ view, role, className }: { view: View; role: Role; cla
   const nav = roleNav(role)
   return (
     <nav aria-label="Views" className={cn('rounded-xl bg-secondary p-1', className)} data-role={role}>
-      <ul className={cn('grid gap-1', nav.length === 2 ? 'grid-cols-2' : 'grid-cols-1')}>
+      <ul className={cn('grid gap-1', nav.length === 3 ? 'grid-cols-3' : nav.length === 2 ? 'grid-cols-2' : 'grid-cols-1')}>
         {nav.map(({ view: v, label }) => {
           const Icon = ICON[v]
           return (
@@ -59,7 +59,8 @@ export function ViewNav({ view, role, className }: { view: View; role: Role; cla
               href={`#/${v}`}
               aria-current={view === v ? 'page' : undefined}
               className={cn(
-                'flex h-10 items-center justify-center gap-2 rounded-[9px] px-4 text-[15px] font-semibold text-muted-foreground transition-colors duration-150 hover:bg-card/70 hover:text-foreground',
+                'flex h-10 items-center justify-center gap-2 rounded-[9px] px-4 text-[15px] font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:bg-card/70 hover:text-foreground',
+                nav.length === 3 && 'px-2 text-[14px] sm:px-3 sm:text-[15px]',
                 view === v && 'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground',
               )}
             >
@@ -170,11 +171,12 @@ export function DetailsButton() {
 
 export function AppHeader({ view }: { view: View }) {
   const role = effectiveRole(useStoredRole(), view)
+  const wide = roleNav(role).length === 3
   return (
     <header className="border-b bg-card">
       <div className="mx-auto flex h-16 max-w-[1720px] items-center gap-3 px-4 sm:px-6 lg:px-8">
         <Logo role={role} />
-        <ViewNav view={view} role={role} className="mx-auto hidden w-[340px] md:block" />
+        <ViewNav view={view} role={role} className={cn('mx-auto hidden md:block', wide ? 'w-[340px] lg:w-[500px] [&_svg]:hidden lg:[&_svg]:block' : 'w-[340px]')} />
         <div className="ml-auto flex items-center gap-1.5 md:ml-0">
           <RoleSwitch role={role} />
           <ScenarioPicker className="hidden max-w-[40vw] sm:flex" />
@@ -182,7 +184,7 @@ export function AppHeader({ view }: { view: View }) {
         </div>
       </div>
       <div className="border-t px-4 py-2 md:hidden">
-        <ViewNav view={view} role={role} />
+        <ViewNav view={view} role={role} className={wide ? '[&_svg]:hidden sm:[&_svg]:block' : undefined} />
       </div>
     </header>
   )

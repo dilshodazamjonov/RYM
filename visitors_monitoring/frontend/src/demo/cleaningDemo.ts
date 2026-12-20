@@ -202,7 +202,7 @@ export interface ReturnPoint {
   runId: string | null
   cameraId: string | null
   atMs: number
-  view: 'staff' | 'manager' | 'replay'
+  view: 'staff' | 'manager' | 'floor' | 'replay'
   speed: Speed
   /** ?session= of the original run, restored on the way back. */
   sessionParam: string | null

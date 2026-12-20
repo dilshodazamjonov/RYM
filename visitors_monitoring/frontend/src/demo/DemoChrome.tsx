@@ -11,7 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useSession } from '@/state/session'
 import { clockLabel } from '@/domain/format'
 import { cn } from '@/lib/utils'
-import type { View } from '@/views/routes'
+import { isManagerView, type View } from '@/views/routes'
 import { useCleaningDemo, type DemoError } from './DemoProvider'
 
 /** Shown under the header while demo mode is on: what this is, and the way back. */
@@ -75,7 +75,7 @@ export function DemoEntry() {
  */
 export function DemoNotification({ view }: { view: View }) {
   const demo = useCleaningDemo()
-  const atBottom = view === 'manager' // desktop; phones always use the bottom
+  const atBottom = isManagerView(view) // desktop; phones always use the bottom
   const { visible, incident, zone } = demo.notice
   // Always mounted, so screen readers announce the change when the notification appears.
   const announcement = visible ? `Table 04 needs cleaning${zone ? `, ${zone}` : ''}.` : ''
